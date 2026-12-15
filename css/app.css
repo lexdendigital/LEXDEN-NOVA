@@ -807,6 +807,7 @@ img{max-width:100%;display:block;}
 .product-card .name{font-size:13.5px;font-weight:600;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:34px;margin-bottom:4px;}
 .product-card .meta-row{display:flex;align-items:center;justify-content:space-between;}
 .product-card .rating{font-size:11.5px;color:var(--accent-3);font-weight:600;}
+[data-theme="light"] .product-card .rating{color:#8a5a00;} /* gold text on white was ~1.5:1; this is ~6:1 (WCAG AA) */
 .product-card .old-price{font-size:11px;color:var(--text-2);text-decoration:line-through;}
 
 /* Grid products — responsive across all breakpoints */

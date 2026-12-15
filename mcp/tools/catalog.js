@@ -226,7 +226,7 @@ function register(server) {
 
   server.registerTool('nova_delete_product', {
     title: 'Delete product',
-    description: 'Permanently removes a product from catalog/products. Requires confirm: true.',
+    description: 'Permanently removes a product. Human-only: the connector refuses it unless the owner has turned on MCP_HIGH_RISK_TOOLS; set status to draft instead, or ask the admin to delete it in the portal.',
     inputSchema: { id: z.string(), confirm: z.literal(true) },
   }, async ({ id }) => {
     const db = getDb();

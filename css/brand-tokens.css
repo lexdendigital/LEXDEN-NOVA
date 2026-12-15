@@ -1,0 +1,35 @@
+/* LEXDEN NOVA brand tokens: "Ink & Saffron" (see docs/NOVA-2.0/BRAND-SYSTEM.md).
+   Used today by the generated SEO pages. The storefront app keeps its current
+   theme until the owner approves the app-wide rollout. Solid colours only. */
+:root {
+  /* Colour */
+  --nova-ink: #0F1B3D;        /* headers, primary text on light, logo square */
+  --nova-ink-2: #1B2B5C;      /* links, hover on ink */
+  --nova-saffron: #E8A317;    /* the one primary action per screen */
+  --nova-saffron-dark: #B97E0B; /* saffron text on cream: 3.3:1, large or bold text only */
+  --nova-cream: #FBF7EE;      /* page background */
+  --nova-paper: #FFFFFF;      /* cards, inputs */
+  --nova-text: #16203B;       /* body text: 15.1:1 on cream */
+  --nova-muted: #5B6479;      /* secondary text: 5.5:1 on cream */
+  --nova-line: #E4E0D3;       /* borders, dividers */
+  --nova-ok: #12805C;         /* success, "in stock", delivered */
+  --nova-danger: #B3122B;     /* errors; also the seasonal (Christmas) badge */
+
+  /* Type: system fonts, no download, fast on 3G */
+  --nova-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --nova-size-sm: .875rem; --nova-size: 1rem; --nova-size-lg: 1.25rem;
+  --nova-size-xl: 1.6rem; --nova-size-2xl: 2rem;
+
+  /* Space (4px grid) and shape */
+  --nova-s1: 4px; --nova-s2: 8px; --nova-s3: 12px; --nova-s4: 16px; --nova-s6: 24px; --nova-s8: 32px;
+  --nova-radius: 12px; --nova-radius-btn: 10px; --nova-tap: 48px;
+}
+
+.nova-btn { display: inline-flex; align-items: center; justify-content: center; min-height: var(--nova-tap);
+  padding: 0 var(--nova-s6); border-radius: var(--nova-radius-btn); font: 800 1rem/1 var(--nova-font);
+  text-decoration: none; background: var(--nova-saffron); color: var(--nova-ink); border: 2px solid var(--nova-saffron); cursor: pointer; }
+.nova-btn--secondary { background: transparent; border-color: var(--nova-ink); }
+.nova-btn:focus-visible { outline: 3px solid var(--nova-ink); outline-offset: 2px; }
+.nova-badge-season { display: inline-block; background: var(--nova-danger); color: #fff; font-weight: 700;
+  font-size: .8rem; padding: 3px 10px; border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

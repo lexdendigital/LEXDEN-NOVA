@@ -38,6 +38,9 @@ test('CORS: own origin, onrender and localhost allowed; other github.io sites ar
   assert.ok(isAllowedOrigin('https://lexden-nova.onrender.com', list));
   assert.ok(isAllowedOrigin('http://localhost:3000', list));
   assert.equal(isAllowedOrigin('https://attacker.github.io', list), false);
+  // Any other Render app is a stranger, not this service.
+  assert.equal(isAllowedOrigin('https://attacker.onrender.com', list), false);
+  assert.equal(isAllowedOrigin('http://lexden-nova.onrender.com', list), false);
   assert.equal(isAllowedOrigin('not a url', list), false);
 });
 

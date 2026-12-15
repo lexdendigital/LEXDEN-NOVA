@@ -91,21 +91,37 @@ async function deleteSectionItem(db, section, id) {
   });
 }
 
-// ---- catalog/products and catalog/categories: same "list inside one doc"
-// shape as the settings sections above, just their own top-level docs.
+// ---- catalog/products and catalog/categories: a list of items. Product
+// lists may span several storage pages (api/core/catalog-store.js), so the
+// product lists always go through that store; categories stay one document.
+const catalogStore = require('../../api/core/catalog-store');
+const PAGED = new Set(['products', 'publicProducts']);
+
 async function listCatalogDoc(db, docName) {
+  if (PAGED.has(docName)) return catalogStore.readCatalogList(db, docName);
   const snap = await db.doc(`catalog/${docName}`).get();
   const data = snap.exists ? snap.data() : {};
   return Array.isArray(data.list) ? data.list : [];
 }
 
-async function upsertCatalogItem(db, docName, item, { isNew }) {
-  if (!item || !item.id) throw httpError(400, 'item.id is required.');
+// Runs fn(list) -> { list, result } inside one transaction, for either kind
+// of catalogue document.
+async function mutateCatalogDoc(db, docName, fn) {
+  if (PAGED.has(docName)) return catalogStore.mutateCatalogList(db, docName, fn);
   const ref = db.doc(`catalog/${docName}`);
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
     const data = snap.exists ? snap.data() : {};
     const list = Array.isArray(data.list) ? data.list.slice() : [];
+    const out = await fn(list);
+    tx.set(ref, { list: out.list }, { merge: true });
+    return out.result;
+  });
+}
+
+async function upsertCatalogItem(db, docName, item, { isNew }) {
+  if (!item || !item.id) throw httpError(400, 'item.id is required.');
+  return mutateCatalogDoc(db, docName, (list) => {
     const idx = list.findIndex((x) => x.id === item.id);
     if (isNew) {
       if (idx !== -1) throw httpError(409, `An item with id "${item.id}" already exists.`);
@@ -114,18 +130,13 @@ async function upsertCatalogItem(db, docName, item, { isNew }) {
       if (idx === -1) throw httpError(404, `No item with id "${item.id}".`);
       list[idx] = { ...list[idx], ...item };
     }
-    tx.set(ref, { list }, { merge: true });
-    return list.find((x) => x.id === item.id);
+    return { list, result: list.find((x) => x.id === item.id) };
   });
 }
 
 async function appendCatalogProductMedia(db, id, media) {
   if (!id) throw httpError(400, 'Product id is required.');
-  const ref = db.doc('catalog/products');
-  return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.exists ? snap.data() : {};
-    const list = Array.isArray(data.list) ? data.list.slice() : [];
+  return mutateCatalogDoc(db, 'products', (list) => {
     const idx = list.findIndex((item) => item.id === id);
     if (idx < 0) throw httpError(404, `No item with id "${id}".`);
     const product = list[idx];
@@ -137,21 +148,15 @@ async function appendCatalogProductMedia(db, id, media) {
       gallery: [...gallery, media],
       images: images.includes(media.url) ? images : [...images, media.url],
     };
-    tx.set(ref, { list }, { merge: true });
-    return list[idx];
+    return { list, result: list[idx] };
   });
 }
 
 async function deleteCatalogItem(db, docName, id) {
-  const ref = db.doc(`catalog/${docName}`);
-  return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const data = snap.exists ? snap.data() : {};
-    const list = Array.isArray(data.list) ? data.list : [];
+  return mutateCatalogDoc(db, docName, (list) => {
     const next = list.filter((x) => x.id !== id);
     if (next.length === list.length) throw httpError(404, `No item with id "${id}".`);
-    tx.set(ref, { list: next }, { merge: true });
-    return { ok: true };
+    return { list: next, result: { ok: true } };
   });
 }
 

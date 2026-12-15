@@ -45,7 +45,7 @@ function toAuthInfo(token, info) {
     clientId: info.clientId || 'unknown',
     scopes: splitScope(info.scope),
     expiresAt: info.expiresAt,
-    extra: { email: info.email, uid: info.uid, resource: info.resource || null },
+    extra: { email: info.email, uid: info.uid, resource: info.resource || null, authTime: info.authTime || null, mfa: info.mfa === true },
   };
 }
 

@@ -13,6 +13,30 @@
 // endpoints (plain Paystack pass-throughs); only the final SAVE is here.
 const { requireActiveCreator, getDb, writeCreatorAuditLog, ok, fail, setCors } = require('./creator/shared');
 const { resolvePaystackSecretKey } = require('./_paystackMode');
+const guard = require('./creator/payout-guard');
+
+// Tells the creator their payout account was set or changed (security alert
+// template). Never blocks the save.
+function notifyPayoutChange(email, payoutAccount, holdUntil) {
+  if (!email) return;
+  try {
+    require('./email-shared').queueEmailBackground({
+      templateKey: 'security',
+      to: { email },
+      params: {
+        event_type: holdUntil
+          ? 'Your creator payout bank account was changed. Withdrawals are on hold for 48 hours. If this was not you, contact LEXDEN NOVA support now.'
+          : 'A payout bank account was added to your creator account.',
+        device: (payoutAccount.bankName || 'Bank') + ' account ending ' + String(payoutAccount.accountNumber || '').slice(-4),
+        browser: '',
+        location: '',
+        event_time: new Date().toLocaleString('en-GB', { timeZone: 'Africa/Lagos' }) + ' WAT',
+      },
+    });
+  } catch (e) {
+    console.warn('payout change email not queued:', e && e.message);
+  }
+}
 
 async function resolveAccountName(accountNumber, bankCode) {
   const secret = await resolvePaystackSecretKey();
@@ -36,9 +60,9 @@ module.exports = async function handler(req, res) {
   setCors(res);
   if (req.method === 'OPTIONS') return res.status(204).end();
 
-  let decoded;
+  let decoded, creator;
   try {
-    ({ decoded } = await requireActiveCreator(req));
+    ({ decoded, creator } = await requireActiveCreator(req));
   } catch (e) {
     return fail(res, e);
   }
@@ -47,7 +71,9 @@ module.exports = async function handler(req, res) {
   if (req.method === 'GET') {
     try {
       const snap = await getDb().collection('creatorPrivate').doc(uid).get();
-      return ok(res, { payoutAccount: (snap.exists && snap.data().payoutAccount) || null });
+      const priv = (snap.exists && snap.data()) || {};
+      const hold = guard.withdrawalHoldError(priv);
+      return ok(res, { payoutAccount: priv.payoutAccount || null, payoutChangeHoldUntil: hold ? hold.holdUntil : null });
     } catch (e) {
       return fail(res, e);
     }
@@ -62,6 +88,10 @@ module.exports = async function handler(req, res) {
     return fail(res, { status: 422, code: 'MISSING_FIELDS', message: 'bankCode and accountNumber are required.' });
   }
 
+  // #13: a recent real sign-in is required before anything else happens.
+  const reauth = guard.recentSignInError(decoded);
+  if (reauth) return fail(res, reauth);
+
   try {
     const accountName = await resolveAccountName(accountNumber.trim(), bankCode.trim());
     const payoutAccount = {
@@ -70,10 +100,19 @@ module.exports = async function handler(req, res) {
       accountNumber: accountNumber.trim(),
       accountName,
       verifiedAt: new Date().toISOString(),
+      // For the admin who approves withdrawals; never blocks the save.
+      nameMatchesCreator: guard.nameLooksLike(accountName, creator && creator.displayName, creator && creator.legalName, creator && creator.fullName, decoded && decoded.name),
     };
-    await getDb().collection('creatorPrivate').doc(uid).set({ payoutAccount }, { merge: true });
-    await writeCreatorAuditLog({ actorUid: uid, actorRole: 'creator', action: 'payout_account.updated', targetType: 'creator', targetId: uid, metadata: { bankCode: payoutAccount.bankCode } });
-    return ok(res, { payoutAccount });
+    const privRef = getDb().collection('creatorPrivate').doc(uid);
+    const before = await privRef.get();
+    const previous = (before.exists && before.data().payoutAccount) || null;
+    const holdUntil = guard.holdUntilAfterSave(previous, payoutAccount);
+    const update = { payoutAccount };
+    if (holdUntil) update.payoutChangeHoldUntil = holdUntil;
+    await privRef.set(update, { merge: true });
+    await writeCreatorAuditLog({ actorUid: uid, actorRole: 'creator', action: previous ? 'payout_account.changed' : 'payout_account.added', targetType: 'creator', targetId: uid, metadata: { bankCode: payoutAccount.bankCode, last4: payoutAccount.accountNumber.slice(-4), holdUntil, nameMatchesCreator: payoutAccount.nameMatchesCreator } });
+    if (!guard.sameAccount(previous, payoutAccount)) notifyPayoutChange(decoded.email, payoutAccount, holdUntil);
+    return ok(res, { payoutAccount, payoutChangeHoldUntil: holdUntil });
   } catch (e) {
     return fail(res, e);
   }

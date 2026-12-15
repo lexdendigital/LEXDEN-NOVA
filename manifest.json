@@ -1,14 +1,14 @@
 {
   "name": "LEXDEN NOVA",
   "short_name": "NOVA",
-  "description": "Discover, compare and buy the best digital courses, tools and bundles — curated by LEXDEN NOVA.",
+  "description": "Shop gifts, gadgets, fashion, digital courses and tools in naira, with honest delivery dates. LEXDEN NOVA, Nigeria.",
   "start_url": "./index.html",
   "scope": "./",
   "id": "./index.html",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#080b1c",
-  "theme_color": "#080b1c",
+  "background_color": "#FBF7EE",
+  "theme_color": "#0F1B3D",
   "icons": [
     {
       "src": "icon-192.png",

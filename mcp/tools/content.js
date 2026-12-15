@@ -30,7 +30,7 @@ function register(server) {
 
   server.registerTool('nova_update_content', {
     title: 'Update app content settings',
-    description: 'Merges the given key/value pairs into catalog/settings.content — only the keys you send are changed, everything else is left exactly as it was. Use this for App Content (hero text, about page), Branding & Currency, Social & Contact links, NOVA AI Setup (e.g. novaMode), and Payments (paystackPublicKey, paymentVerifyEndpoint — never send a secret key here, this field is public-facing).',
+    description: 'Merges the given key/value pairs into catalog/settings.content — only the keys you send are changed, everything else is left exactly as it was. Use this for App Content (hero text, about page), Branding & Currency, Social & Contact links, NOVA AI Setup (e.g. novaMode), Keys about payments, prices, currency rates, fees, commissions or payouts (e.g. paystackPublicKey, exchangeRates) are refused here: a person changes those in the admin portal. Never send a secret key.',
     inputSchema: { patch: z.record(z.any()).describe('e.g. {"heroTitle": "New headline", "instagramUrl": "https://instagram.com/..."}') },
   }, async ({ patch }) => {
     if (Object.keys(patch).some((k) => /secret/i.test(k))) {

@@ -1,5 +1,7 @@
 'use strict';
 
+const seasonal = require('../js/seasonal');
+
 function listVariants(product) {
   return Array.isArray(product && product.variants) ? product.variants.filter(v => v && typeof v === 'object') : [];
 }
@@ -21,8 +23,12 @@ function findPurchasableVariant(product, variantId) {
   return { variant, label };
 }
 
-function effectivePrice(product, variant) {
-  const base = variant && typeof variant.price === 'number' ? variant.price : product && product.price;
+function effectivePrice(product, variant, now) {
+  // Campaign prices (e.g. Christmas) revert to the regular price by themselves
+  // once the campaign ends; see js/seasonal.js. Same rule the storefront uses.
+  const regular = seasonal.baseOverride(product, variant, now);
+  const stored = variant && typeof variant.price === 'number' ? variant.price : product && product.price;
+  const base = regular !== null && regular !== undefined ? regular : stored;
   if (typeof base !== 'number' || !Number.isFinite(base) || base < 0) return null;
   const sale = variant && typeof variant.salePrice === 'number' ? variant.salePrice : (!variant && product && product.salePrice);
   return typeof sale === 'number' && Number.isFinite(sale) && sale >= 0 && sale < base ? sale : base;

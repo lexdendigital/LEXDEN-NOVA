@@ -10,8 +10,15 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const PRODUCT_DIR = path.join(ROOT, 'product');
 const FIRESTORE_PROJECT = 'lexden-nova';
-const FIRESTORE_URL = 'https://firestore.googleapis.com/v1/projects/' + FIRESTORE_PROJECT + '/databases/(default)/documents/catalog/products';
-const PAGES_BASE = 'https://lexdendigital.github.io/LEXDEN-NOVA';
+const FIRESTORE_DOCS = 'https://firestore.googleapis.com/v1/projects/' + FIRESTORE_PROJECT + '/databases/(default)/documents/catalog/';
+// The shopper-safe copy (js/public-view.js). catalog/products is admin-only.
+const FIRESTORE_URL = FIRESTORE_DOCS + 'publicProducts';
+const FIRESTORE_FALLBACK_URL = FIRESTORE_DOCS + 'products';
+const { toPublicCatalog } = require('../js/public-view');
+const seasonal = require('../js/seasonal');
+const kit = require('./lib/page-kit');
+// The site's public address. Set NOVA_SITE_BASE to move to a custom domain.
+const PAGES_BASE = kit.SITE_BASE;
 const RENDER_BASE = 'https://lexden-nova.onrender.com';
 const APP_URL = PAGES_BASE + '/index.html';
 const APP_NAME = 'LEXDEN NOVA';
@@ -172,7 +179,26 @@ function returnPolicyFor(product) {
   return policy;
 }
 
-function buildJsonLd(product, title, description, image, pageUrl) {
+function categoryOf(product) {
+  const id = String(product.categoryId || product.category || '').trim();
+  const name = plainText(product.categoryName || '') || (id ? id.charAt(0).toUpperCase() + id.slice(1) : '');
+  const slug = id.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!slug || name.includes('>')) return null; // raw supplier paths are not a shopper category
+  return { id: id, slug: slug, name: name };
+}
+
+function isPhysical(product) {
+  return String(product.productType || '').toUpperCase() === 'PHYSICAL';
+}
+
+// A season's end date, when the product is on a seasonal price right now.
+function seasonEnd(product) {
+  if (product.seasonActive !== true || !product.seasonal) return null;
+  const t = Date.parse(product.seasonal.endsAt);
+  return Number.isFinite(t) ? new Date(t) : null;
+}
+
+function buildJsonLd(product, title, description, image, pageUrl, rate) {
   const price = effectivePrice(product);
   const data = {
     '@context': 'https://schema.org',
@@ -188,22 +214,29 @@ function buildJsonLd(product, title, description, image, pageUrl) {
   // provider of the item; fall back to the store name when none is recorded.
   data.brand = { '@type': 'Brand', name: String(product.seller || APP_NAME) };
   if (price !== null) {
-    const isPhysical = String(product.productType || '').toUpperCase() === 'PHYSICAL';
-    const outOfStock = product.physical && product.physical.stockStatus === 'out_of_stock';
+    const physical = isPhysical(product);
+    const outOfStock = (product.physical && product.physical.stockStatus === 'out_of_stock') || product.outOfStock === true;
+    const ngn = kit.toNgn(price, rate);
+    // Checkout charges naira (Math.round(usd * rate)), so publish the naira
+    // amount when the live rate is known; dollars otherwise.
     data.offers = {
       '@type': 'Offer',
       url: pageUrl,
-      priceCurrency: 'USD',
-      price: price.toFixed(2),
+      priceCurrency: ngn !== null ? 'NGN' : 'USD',
+      price: ngn !== null ? ngn.toFixed(2) : price.toFixed(2),
       availability: 'https://schema.org/' + (outOfStock ? 'OutOfStock' : 'InStock'),
+      itemCondition: 'https://schema.org/NewCondition',
+      seller: { '@type': 'Organization', name: APP_NAME },
       hasMerchantReturnPolicy: returnPolicyFor(product),
     };
+    const end = seasonEnd(product);
+    if (end) data.offers.priceValidUntil = end.toISOString().slice(0, 10);
     // Digital items have no postage. Physical items are priced by a live shipping
     // quote at checkout, so no fixed rate is published for them.
-    if (!isPhysical) {
+    if (!physical) {
       data.offers.shippingDetails = {
         '@type': 'OfferShippingDetails',
-        shippingRate: { '@type': 'MonetaryAmount', value: 0, currency: 'USD' },
+        shippingRate: { '@type': 'MonetaryAmount', value: 0, currency: data.offers.priceCurrency },
         shippingDestination: { '@type': 'DefinedRegion', addressCountry: 'NG' },
         deliveryTime: {
           '@type': 'ShippingDeliveryTime',
@@ -223,8 +256,57 @@ function buildJsonLd(product, title, description, image, pageUrl) {
   return JSON.stringify(data).replace(/</g, '\\u003c');
 }
 
-function renderProductPreview(product, routeId) {
-  const title = plainText(product.seoTitle || product.name || APP_NAME) || APP_NAME;
+function variantRows(product, rate) {
+  if (!Array.isArray(product.variants)) return [];
+  return product.variants
+    .filter(function (v) { return v && v.active !== false && v.available !== false && plainText(v.title); })
+    .slice(0, 24)
+    .map(function (v) {
+      const price = effectivePrice(v) || effectivePrice(product);
+      return { title: plainText(v.title), price: price === null ? '' : kit.priceText(price, rate) };
+    });
+}
+
+// Plain facts first: what AI assistants and shoppers both look for.
+function keyFacts(product, priceLabel, returnDays) {
+  const facts = [];
+  const end = seasonEnd(product);
+  if (priceLabel) {
+    facts.push('<b>Price:</b> ' + escapeHtml(priceLabel) + (end ? ' (' + escapeHtml(plainText(product.seasonLabel || 'Christmas price')) + ' until ' + escapeHtml(kit.lagosDate(end.toISOString())) + ')' : ''));
+  }
+  if (isPhysical(product)) {
+    const est = product.physical && product.physical.deliveryEstimate;
+    facts.push('<b>Delivery:</b> ' + escapeHtml(est ? plainText(est) : 'Delivery cost and time are shown at checkout, before you pay.'));
+    facts.push('<b>Delivery fee:</b> charged separately and shown at checkout.');
+  } else {
+    facts.push('<b>Delivery:</b> digital. Access is given online once payment is confirmed; nothing is posted.');
+  }
+  facts.push('<b>Returns:</b> ' + returnDays + '-day return window. <a href="../../legal/refunds.html">Read the returns policy</a>.');
+  facts.push('<b>Payment:</b> card, bank transfer or USSD, processed securely by Paystack.');
+  facts.push('<b>Sold by:</b> ' + escapeHtml(plainText(product.seller || APP_NAME)) + '.');
+  return facts;
+}
+
+function faqItems(product, returnDays) {
+  const items = [];
+  (Array.isArray(product.productFaqs) ? product.productFaqs : []).slice(0, 8).forEach(function (f) {
+    if (f && plainText(f.q) && plainText(f.a)) items.push({ q: plainText(f.q), a: plainText(f.a) });
+  });
+  if (isPhysical(product)) {
+    items.push({ q: 'How much is delivery?', a: 'The delivery fee depends on your address and is shown at checkout before you pay. It is not included in the item price.' });
+  }
+  items.push({ q: 'How do I pay?', a: 'Pay by card, bank transfer or USSD. Payments are processed by Paystack; ' + APP_NAME + ' never sees your card details.' });
+  items.push({ q: 'Can I return it?', a: 'Yes, within ' + returnDays + ' days, as set out in the returns policy. Contact us from your order page to start a return.' });
+  return items;
+}
+
+function renderProductPreview(product, routeId, options) {
+  const opts = options || {};
+  const rate = kit.positive(opts.rate);
+  // The search title may already end with the store name; never print it twice.
+  const brandSuffix = new RegExp('\\s*[|–-]\\s*' + APP_NAME + '\\s*$', 'i');
+  const seoTitle = plainText(product.seoTitle || product.name || APP_NAME).replace(brandSuffix, '') || APP_NAME;
+  const title = plainText(product.name || '').replace(brandSuffix, '') || seoTitle;
   const description = firstParagraph(product.metaDescription || product.shortDescription || product.description, 200) || FALLBACK_DESCRIPTION;
   const image = socialImage(productImage(product));
   const pageUrl = PAGES_BASE + '/product/' + routeId + '/';
@@ -235,7 +317,16 @@ function renderProductPreview(product, routeId) {
   const listPrice = positiveNumber(product.price);
   const paragraphs = descriptionParagraphs(product.description || product.shortDescription, 12);
   const specs = product.specs && typeof product.specs === 'object' ? Object.keys(product.specs) : [];
-  const jsonLd = buildJsonLd(product, title, description, image, pageUrl);
+  const jsonLd = buildJsonLd(product, title, description, image, pageUrl, rate);
+  const category = categoryOf(product);
+  const returnDays = returnPolicyFor(product).merchantReturnDays;
+  const priceLabel = price === null ? '' : (rate ? kit.priceText(price, rate) : formatUsd(price));
+  const wasLabel = listPrice !== null && price !== null && listPrice > price ? (rate ? kit.priceText(listPrice, rate) : formatUsd(listPrice)) : '';
+  const variants = variantRows(product, rate);
+  const faqs = faqItems(product, returnDays);
+  const crumbs = [{ name: APP_NAME, url: PAGES_BASE + '/' }];
+  if (category) crumbs.push({ name: category.name, url: PAGES_BASE + '/collections/' + category.slug + '/' });
+  crumbs.push({ name: title, url: pageUrl });
   const escapedTitle = escapeHtml(title);
   const escapedDescription = escapeHtml(description);
   const escapedImage = escapeHtml(image);
@@ -245,12 +336,13 @@ function renderProductPreview(product, routeId) {
 
   return [
     '<!doctype html>',
-    '<html lang="en">',
+    '<html lang="en-NG">',
     '<head>',
     '  <meta charset="utf-8">',
     '  <meta name="viewport" content="width=device-width, initial-scale=1">',
     '  <meta name="generator" content="' + GENERATOR_MARKER + '">',
-    '  <title>' + escapedTitle + ' | ' + APP_NAME + '</title>',
+    '  <meta name="theme-color" content="' + kit.BRAND.ink + '">',
+    '  <title>' + escapeHtml(seoTitle) + (priceLabel ? ' – ' + escapeHtml(priceLabel) : '') + ' | ' + APP_NAME + '</title>',
     '  <meta name="description" content="' + escapedDescription + '">',
     '  <link rel="canonical" href="' + escapedCanonicalUrl + '">',
     '  <meta property="og:type" content="product">',
@@ -269,40 +361,69 @@ function renderProductPreview(product, routeId) {
     '  <meta name="twitter:description" content="' + escapedDescription + '">',
     '  <meta name="twitter:image" content="' + escapedImage + '">',
     '  <script type="application/ld+json">' + jsonLd + '</script>',
-    '  <style>body{margin:0;background:#080b1c;color:#fff;font:16px/1.6 system-ui,sans-serif;padding:24px 16px;box-sizing:border-box}main{max-width:720px;margin:0 auto}img{max-width:100%;height:auto;border-radius:12px}a{color:#00d9ff}.price{font-size:1.5rem;font-weight:700}.was{opacity:.6;text-decoration:line-through;margin-left:8px}.cta{display:inline-block;margin:16px 0;padding:14px 24px;min-height:44px;box-sizing:border-box;background:#00d9ff;color:#080b1c;border-radius:10px;font-weight:700;text-decoration:none}table{border-collapse:collapse}th,td{text-align:left;padding:6px 12px 6px 0;vertical-align:top}</style>',
+    kit.ldScript(kit.breadcrumbLd(crumbs)),
+    '  <style>' + kit.STYLE + '</style>',
     '</head>',
     '<body>',
+    kit.header(2),
     '  <main>',
-    '    <nav aria-label="Site"><a href="../../index.html">&larr; ' + APP_NAME + '</a> &middot; <a href="../">All products</a> &middot; <a href="../../feed/">Feed</a> &middot; <a href="../../affiliate-program/">Affiliate programme</a></nav>',
+    '    <p class="crumbs"><a href="../../index.html">Home</a>' + (category ? ' › <a href="../../collections/' + escapeHtml(category.slug) + '/">' + escapeHtml(category.name) + '</a>' : '') + ' › <a href="../">All products</a></p>',
+    '    <div class="two">',
+    '    <div><img src="' + escapeHtml(productImage(product)) + '" alt="' + escapedTitle + '" width="800" height="800" fetchpriority="high"></div>',
+    '    <div>',
     '    <h1>' + escapedTitle + '</h1>',
-    '    <img src="' + escapedImage + '" alt="' + escapedTitle + '" width="1200" height="630">',
-    price !== null
-      ? '    <p class="price">' + escapeHtml(formatUsd(price)) + (listPrice !== null && listPrice > price ? '<span class="was">' + escapeHtml(formatUsd(listPrice)) + '</span>' : '') + '</p>'
+    seasonEnd(product) ? '    <p><span class="tag">' + escapeHtml(plainText(product.seasonLabel || 'Christmas price')) + '</span></p>' : '',
+    priceLabel ? '    <p class="price">' + escapeHtml(priceLabel) + (wasLabel ? '<span class="was">' + escapeHtml(wasLabel) + '</span>' : '') + '</p>' : '',
+    '    <p><a class="btn" href="' + escapedDestination + '">View and buy on ' + APP_NAME + '</a></p>',
+    '    <ul class="facts">',
+    keyFacts(product, priceLabel, returnDays).map(function (f) { return '      <li>' + f + '</li>'; }).join('\n'),
+    '    </ul>',
+    '    </div>',
+    '    </div>',
+    variants.length
+      ? '    <h2>Options and prices</h2>\n    <table>\n' + variants.map(function (v) {
+        return '      <tr><th scope="row">' + escapeHtml(v.title) + '</th><td>' + escapeHtml(v.price) + '</td></tr>';
+      }).join('\n') + '\n    </table>'
       : '',
-    '    <p><a class="cta" href="' + escapedDestination + '">View and buy on ' + APP_NAME + '</a></p>',
+    paragraphs.length ? '    <h2>About this product</h2>' : '',
     paragraphs.map(function (text) { return '    <p>' + escapeHtml(text) + '</p>'; }).join('\n'),
     specs.length
       ? '    <h2>Details</h2>\n    <table>\n' + specs.map(function (key) {
         return '      <tr><th scope="row">' + escapeHtml(key) + '</th><td>' + escapeHtml(product.specs[key]) + '</td></tr>';
       }).join('\n') + '\n    </table>'
       : '',
+    '    <h2>Questions</h2>',
+    faqs.map(function (f) { return '    <details><summary>' + escapeHtml(f.q) + '</summary><p>' + escapeHtml(f.a) + '</p></details>'; }).join('\n'),
+    '    <p><a class="btn" href="' + escapedDestination + '">View and buy on ' + APP_NAME + '</a></p>',
+    '    <p>More: ' + (category ? '<a href="../../collections/' + escapeHtml(category.slug) + '/">' + escapeHtml(category.name) + '</a> &middot; ' : '') + '<a href="../../gifts/">Gift ideas</a> &middot; <a href="../../feed/">Feed</a> &middot; <a href="../../affiliate-program/">Affiliate programme</a></p>',
     '  </main>',
+    kit.footer(2),
     '</body>',
     '</html>',
     ''
-  ].join('\n');
+  ].filter(function (line) { return line !== ''; }).join('\n') + '\n';
 }
 
 async function fetchLiveProducts() {
-  const response = await fetch(FIRESTORE_URL);
-  if (!response.ok) throw new Error('Could not read live Firestore catalog: HTTP ' + response.status);
-  const document = await response.json();
-  if (!document || !document.fields || !document.fields.list) {
+  // The list may span several storage pages (api/core/catalog-store.js);
+  // readCatalogDocRest reads them all, or throws rather than return a part.
+  const { readCatalogDocRest } = require('../api/core/catalog-store');
+  let document = await readCatalogDocRest(FIRESTORE_PROJECT, 'publicProducts');
+  // Until the server publishes the public copy for the first time, read the
+  // old document; the projection below removes anything private either way.
+  if (!document) document = await readCatalogDocRest(FIRESTORE_PROJECT, 'products');
+  if (!document || !document.list) {
     throw new Error('Live catalog document has no list field; leaving existing preview pages untouched.');
   }
-  const products = firestoreValue(document.fields.list);
+  const products = document.list;
   if (!Array.isArray(products)) throw new Error('Live catalog list is not an array; refusing to modify preview pages.');
-  return products;
+  // Shoppers see the price that applies today: a season that has ended shows the
+  // regular price again, exactly as checkout charges it.
+  return seasonal.applySeasonToList(toPublicCatalog(products));
+}
+
+async function fetchNgnRate() {
+  return kit.fetchNgnRate(FIRESTORE_DOCS, firestoreValue);
 }
 
 async function writeIfChanged(filePath, content) {
@@ -347,6 +468,7 @@ async function removeStaleGeneratedPages(activeRouteIds) {
 
 async function main() {
   const products = await fetchLiveProducts();
+  const rate = await fetchNgnRate();
   const entries = getEligibleProducts(products);
   if (entries.length === 0) {
     throw new Error('No eligible products found; refusing to remove existing preview pages.');
@@ -358,7 +480,7 @@ async function main() {
 
   for (const entry of entries) {
     const filePath = path.join(PRODUCT_DIR, entry.routeId, 'index.html');
-    const html = renderProductPreview(entry.product, entry.routeId);
+    const html = renderProductPreview(entry.product, entry.routeId, { rate: rate });
     if (await writeIfChanged(filePath, html)) updated++;
   }
 
@@ -378,6 +500,7 @@ module.exports = {
   APP_NAME,
   GENERATOR_MARKER,
   FIRESTORE_URL,
+  FIRESTORE_DOCS,
   firestoreValue,
   escapeHtml,
   plainText,
@@ -385,6 +508,11 @@ module.exports = {
   effectivePrice,
   formatUsd,
   fetchLiveProducts,
+  fetchNgnRate,
+  categoryOf,
+  isPhysical,
+  seasonEnd,
+  returnPolicyFor,
   DEMO_PRODUCT_IDS,
   getEligibleProducts,
   renderProductPreview,

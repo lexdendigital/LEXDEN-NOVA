@@ -18,7 +18,7 @@
 
 module.exports.config = { api: { bodyParser: false } };
 
-const { verifyCjWebhookSignature, writeSyncLog, db, FieldValue, getProductsDoc, saveProductsDoc } = require('./cj-shared');
+const { verifyCjWebhookSignature, writeSyncLog, db, FieldValue, updateProductsList } = require('./cj-shared');
 
 function readRawBody(req) {
   return new Promise((resolve, reject) => {
@@ -50,8 +50,7 @@ async function handleOrderEvent(event) {
 async function handleStockEvent(event) {
   const vid = event.vid || event.data?.vid;
   if (!vid) return;
-  const doc = await getProductsDoc();
-  const list = Array.isArray(doc.list) ? doc.list : [];
+  await updateProductsList((list) => {
   let changed = false;
   const updated = list.map(p => {
     if (p && p.physical && p.physical.cj && p.physical.cj.variantId === vid) {
@@ -61,7 +60,8 @@ async function handleStockEvent(event) {
     }
     return p;
   });
-  if (changed) await saveProductsDoc(updated);
+  return { list: changed ? updated : list, result: changed };
+  });
 }
 
 async function processEvent(event) {

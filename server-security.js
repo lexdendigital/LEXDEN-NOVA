@@ -28,6 +28,12 @@ const DEFAULT_LIMITS = {
   '/api/verify-otp': { max: 20, windowMs: 10 * 60 * 1000 },
   '/api/send-email': { max: 10, windowMs: 10 * 60 * 1000 },
   '/api/send-auth-email': { max: 10, windowMs: 10 * 60 * 1000 },
+  // Admin console sign-in and download (api/admin-console.js adds its own
+  // failure lock-out on top of this).
+  '/api/admin-session': { max: 20, windowMs: 10 * 60 * 1000 },
+  '/api/admin-console': { max: 30, windowMs: 10 * 60 * 1000 },
+  '/api/admin-mfa-setup': { max: 5, windowMs: 10 * 60 * 1000 },
+  '/api/affiliate-resolve-account': { max: 15, windowMs: 10 * 60 * 1000 },
 };
 
 function createRateLimiter(limits, now) {
@@ -62,12 +68,21 @@ function createRateLimiter(limits, now) {
 }
 
 // Exact app origin(s), this service's own domain, and local development.
-function isAllowedOrigin(origin, allowedList) {
+// Only THIS Render service is trusted, not every *.onrender.com site: anyone
+// can create a Render app, so the old suffix match let any of them call the API
+// from a browser as if it were the storefront.
+function ownRenderHosts(env) {
+  const e = env || process.env;
+  return [e.RENDER_EXTERNAL_HOSTNAME, 'lexden-nova.onrender.com']
+    .filter(Boolean).map(function (h) { return String(h).trim().toLowerCase(); });
+}
+function isAllowedOrigin(origin, allowedList, env) {
   if (!origin) return true; // curl, health checks, server-to-server webhooks
   if ((allowedList || []).includes(origin)) return true;
   try {
-    const host = new URL(origin).hostname;
-    if (host.endsWith('.onrender.com')) return true;
+    const u = new URL(origin);
+    const host = u.hostname;
+    if (u.protocol === 'https:' && ownRenderHosts(env).includes(host)) return true;
     if (host === 'localhost' || host === '127.0.0.1') return true;
   } catch (e) { /* malformed Origin: reject */ }
   return false;

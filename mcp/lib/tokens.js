@@ -51,13 +51,23 @@ function pkceMatches(codeVerifier, codeChallenge, method) {
 
 // ---------------- Authorization codes (short-lived, one-time use) ----------------
 
-async function createAuthCode({ clientId, redirectUri, codeChallenge, codeChallengeMethod, email, uid, scope, resource }) {
+// authTime (Firebase sign-in time, seconds) and mfa (second step used) are
+// carried from the sign-in to every token issued from it, so the admin
+// connector can be ended by a password change and expires with its sign-in
+// (mcp/lib/adminIdentity.js).
+function signInFields(authTime, mfa) {
+  const t = Number(authTime);
+  return { authTime: Number.isFinite(t) && t > 0 ? Math.floor(t) : null, mfa: mfa === true };
+}
+
+async function createAuthCode({ clientId, redirectUri, codeChallenge, codeChallengeMethod, email, uid, scope, resource, authTime, mfa }) {
   const db = getDb();
   const code = randomToken();
   await db.collection('mcpAuthCodes').doc(sha256(code)).set({
     clientId, redirectUri, codeChallenge, codeChallengeMethod: codeChallengeMethod || 'S256',
     resource: resource || null,
     email, uid, scope: scope || 'admin',
+    ...signInFields(authTime, mfa),
     used: false,
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Date.now() + AUTH_CODE_TTL_MS,
@@ -102,16 +112,17 @@ async function consumeAuthCode({ code, clientId, redirectUri, codeVerifier, reso
   if (resource && data.resource && resource !== data.resource) {
     throw oauthError('invalid_target', 'resource does not match the authorized resource.');
   }
-  return { email: data.email, uid: data.uid, scope: data.scope, clientId: data.clientId, resource: data.resource || resource || null };
+  return { email: data.email, uid: data.uid, scope: data.scope, clientId: data.clientId, resource: data.resource || resource || null, authTime: data.authTime || null, mfa: data.mfa === true };
 }
 
 // ---------------- Access tokens (bearer, 1 hour) ----------------
 
-async function issueAccessToken({ email, uid, scope, clientId, resource }) {
+async function issueAccessToken({ email, uid, scope, clientId, resource, authTime, mfa }) {
   const db = getDb();
   const token = randomToken();
   await db.collection('mcpAccessTokens').doc(sha256(token)).set({
     email, uid, scope: scope || 'admin', clientId: clientId || null, resource: resource || null,
+    ...signInFields(authTime, mfa),
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Date.now() + ACCESS_TOKEN_TTL_MS,
   });
@@ -132,6 +143,8 @@ async function verifyAccessToken(token) {
     // hardcoded to 'lexden-nova-admin' in authMiddleware.js instead.
     clientId: data.clientId || null,
     resource: data.resource || null,
+    authTime: data.authTime || null,
+    mfa: data.mfa === true,
     // epoch SECONDS, not ms — this is the shape @modelcontextprotocol/server's
     // own verifyBearerToken()/AuthInfo expects (see mcp/lib/authMiddleware.js).
     expiresAt: Math.floor(data.expiresAt / 1000),
@@ -140,11 +153,12 @@ async function verifyAccessToken(token) {
 
 // ---------------- Refresh tokens (90 days, rotated on every use) ----------------
 
-async function issueRefreshToken({ email, uid, scope, clientId, resource }) {
+async function issueRefreshToken({ email, uid, scope, clientId, resource, authTime, mfa }) {
   const db = getDb();
   const token = randomToken();
   await db.collection('mcpRefreshTokens').doc(sha256(token)).set({
     email, uid, scope: scope || 'admin', clientId: clientId || null, resource: resource || null, revoked: false,
+    ...signInFields(authTime, mfa),
     createdAt: FieldValue.serverTimestamp(),
     expiresAt: Date.now() + REFRESH_TOKEN_TTL_MS,
   });
@@ -169,7 +183,7 @@ async function consumeRefreshToken(token) {
     t.update(ref, { revoked: true, revokedAt: FieldValue.serverTimestamp() });
     return d;
   });
-  return { email: data.email, uid: data.uid, scope: data.scope, clientId: data.clientId || null, resource: data.resource || null };
+  return { email: data.email, uid: data.uid, scope: data.scope, clientId: data.clientId || null, resource: data.resource || null, authTime: data.authTime || null, mfa: data.mfa === true };
 }
 
 module.exports = {

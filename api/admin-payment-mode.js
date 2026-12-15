@@ -31,7 +31,9 @@ function getFirebaseAdmin() {
   return getFirestore();
 }
 
-const ADMIN_EMAIL = 'ruthanselem2@gmail.com'; // same hardcoded admin this whole app already uses (see firestore.rules isAdmin())
+// Same admin rule as every other admin API (api/admin/guard.js): the server's
+// ADMIN_EMAILS list, verified email only.
+const adminGuard = require('./admin/guard');
 
 async function requireAdmin(req) {
   const authHeader = req.headers.authorization || '';
@@ -40,7 +42,7 @@ async function requireAdmin(req) {
   const { getAuth } = require('firebase-admin/auth');
   getFirebaseAdmin(); // ensures the app is initialized before getAuth() below
   const decoded = await getAuth().verifyIdToken(token);
-  if (decoded.email !== ADMIN_EMAIL) { const e = new Error('Not authorized.'); e.status = 403; throw e; }
+  if (!adminGuard.isVerifiedAdminToken(decoded)) { const e = new Error('Not authorized.'); e.status = 403; throw e; }
   return decoded;
 }
 

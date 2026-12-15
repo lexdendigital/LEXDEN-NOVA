@@ -13,10 +13,9 @@
 // the endpoint that changes it. A Firestore flag rather than swapping the
 // Render env var itself: flipping it is instant (no redeploy), and the
 // app never needs a RENDER_API_KEY secret of its own.
-// Same hardcoded fallback verify-paystack.js and cj-order.js already use —
-// catalog/settings is publicly readable (firestore.rules), so this is a
-// plain REST GET with no credential needed, and doesn't actually depend on
-// FIREBASE_PROJECT_ID being set in Render at all.
+// Reads catalog/settings through the Admin SDK. Without a service account it
+// falls back to a plain REST GET of catalog/publicSettings (paymentMode is
+// public), then of catalog/settings for databases still on the old rules.
 const FIRESTORE_PROJECT = process.env.FIREBASE_PROJECT_ID || 'lexden-nova';
 
 function fsFields(fields) {
@@ -47,12 +46,22 @@ async function getPaymentMode(opts = {}) {
   try {
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 3000);
-    const url = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT}/databases/(default)/documents/catalog/settings`;
-    const r = await fetch(url, { signal: ctl.signal });
+    let content = null;
+    // Admin SDK first: catalog/settings is admin-only once firestore.rules is deployed.
+    try {
+      const { getDb } = require('./affiliate/shared');
+      const snap = await getDb().doc('catalog/settings').get();
+      if (snap.exists) content = (snap.data() || {}).content || null;
+    } catch (_) { /* no service account here; use the public copy below */ }
+    if (!content) {
+      const base = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT}/databases/(default)/documents/catalog/`;
+      let r = await fetch(base + 'publicSettings', { signal: ctl.signal });
+      if (r.status === 404 || r.status === 403) r = await fetch(base + 'settings', { signal: ctl.signal });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      content = data && data.fields ? fsFields(data.fields).content : null;
+    }
     clearTimeout(timer);
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const data = await r.json();
-    const content = data && data.fields ? fsFields(data.fields).content : null;
     const mode = content && content.paymentMode;
     const resolved = mode === 'live' || mode === 'test' ? mode : null;
     modeCache = { at: now, mode: resolved };
@@ -84,6 +93,21 @@ async function paystackKeyCandidates() {
   return [...new Set(all)];
 }
 
+// May a VERIFIED Paystack transaction become an order?
+// Live-mode transactions are real money and are always accepted. Test-mode
+// transactions (Paystack's free test cards) are accepted only while the shop
+// is switched to test mode, or on an old setup whose only key is a test key.
+// Before this check the server also tried the test key in live mode, so
+// anyone could "pay" with a public test card and receive real goods.
+function transactionModeAllowed(domain, mode, env = process.env) {
+  if (domain === 'live') return true;
+  if (domain !== 'test') return false;
+  if (mode === 'test') return true;
+  if (mode === 'live') return false;
+  const legacy = String(env.PAYSTACK_SECRET_KEY || '');
+  return !env.PAYSTACK_SECRET_KEY_LIVE && legacy.startsWith('sk_test_');
+}
+
 function invalidatePaymentModeCache() { modeCache = { at: 0, mode: undefined }; }
 
-module.exports = { invalidatePaymentModeCache, getPaymentMode, resolvePaystackSecretKey, paystackKeyCandidates, keyForMode };
+module.exports = { invalidatePaymentModeCache, getPaymentMode, resolvePaystackSecretKey, paystackKeyCandidates, keyForMode, transactionModeAllowed };

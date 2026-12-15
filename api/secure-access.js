@@ -22,6 +22,7 @@
 // if it ever leaks.
 const crypto = require('crypto');
 const { requireAuth, getDb, FieldValue, setCors } = require('./creator/shared');
+const { readCatalogList } = require('./core/catalog-store');
 
 const COLLECTION = 'accessGrants';
 const hash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
@@ -100,8 +101,7 @@ module.exports = async function handler(req, res) {
     const denied = () => res.status(403).json({ ok: false, error: { code: 'NOT_ENTITLED', message: 'We could not confirm access for this order. Contact support with your order reference.' } });
     if (!order || order.status !== 'paid' || order.uid !== decoded.uid) return denied();
 
-    const prodSnap = await db.collection('catalog').doc('products').get();
-    const list = prodSnap.exists ? (prodSnap.data().list || []) : [];
+    const list = await readCatalogList(db, 'products');
     const product = Array.isArray(list) ? list.find((p) => p && p.id === order.productId) : null;
     if (!product || !product.secureDelivery || !targetFor(order.productId)) return denied();
 

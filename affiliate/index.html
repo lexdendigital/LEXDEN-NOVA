@@ -463,8 +463,13 @@ async function loadDashboardData(){
   const uid = state.user.uid;
   const thirtyDaysAgo = new Date(); thirtyDaysAgo.setDate(thirtyDaysAgo.getDate()-29);
   const [catalogSnap, settingsSnap, commSnap, wdSnap, linkStatsSnap, dailySnap, lbSnap] = await Promise.all([
-    db.collection('catalog').doc('products').get(),
-    db.collection('catalog').doc('settings').get(),
+    // Shopper-safe copy (no supplier costs or paid links); the full record is admin-only.
+    db.collection('catalog').doc('publicProducts').get()
+      .then(s => s.exists ? s : db.collection('catalog').doc('products').get())
+      .catch(() => db.collection('catalog').doc('products').get()),
+    db.collection('catalog').doc('publicSettings').get()
+      .then(s => s.exists ? s : db.collection('catalog').doc('settings').get())
+      .catch(() => db.collection('catalog').doc('settings').get()),
     db.collection('affiliateCommissions').where('affiliateId','==',uid).orderBy('createdAt','desc').limit(50).get(),
     db.collection('affiliateWithdrawals').where('affiliateId','==',uid).orderBy('requestedAt','desc').limit(50).get(),
     db.collection('affiliateLinkStats').where('ref','==',uid).get(),
@@ -482,8 +487,8 @@ async function loadDashboardData(){
   };
   const fullList = (catalogSnap.exists && Array.isArray(catalogSnap.data().list)) ? catalogSnap.data().list : [];
   state.products = fullList.filter(p => p && p.affiliateEnabled === true);
-  state.commissions = commSnap.docs.map(d=>({id:d.id, ...d.data()}));
-  state.withdrawals = wdSnap.docs.map(d=>({id:d.id, ...d.data()}));
+  state.commissions = commSnap.docs.map(d=>({...d.data(), id:d.id}));
+  state.withdrawals = wdSnap.docs.map(d=>({...d.data(), id:d.id}));
 
   const linkStats = {};
   linkStatsSnap.forEach(d=>{ linkStats[d.id] = d.data(); });
@@ -497,7 +502,7 @@ async function loadDashboardData(){
   daily.sort((a,b)=> a.date < b.date ? -1 : 1);
   state.dailyStats = daily;
 
-  state.leaderboard = lbSnap.docs.map(d=>({id:d.id, ...d.data()}));
+  state.leaderboard = lbSnap.docs.map(d=>({...d.data(), id:d.id}));
 
   const affSnap = await db.collection('affiliates').doc(uid).get();
   state.affiliate = affSnap.data();
@@ -616,7 +621,8 @@ async function verifyOnboardingAccount(){
   btn.disabled = true; btn.textContent = 'Verifying…';
   try{
     const res = await withTimeout(
-      fetch(`${API_BASE}/api/affiliate-resolve-account?account_number=${encodeURIComponent(acctNo)}&bank_code=${encodeURIComponent(bankCode)}`),
+      fetch(`${API_BASE}/api/affiliate-resolve-account?account_number=${encodeURIComponent(acctNo)}&bank_code=${encodeURIComponent(bankCode)}`,
+        { headers: state.user ? { Authorization: 'Bearer ' + await state.user.getIdToken() } : {} }),
       20000, 'RENDER_COLD_START', 'Timed out verifying — the free server may be waking up.'
     );
     const data = await res.json();

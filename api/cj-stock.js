@@ -11,7 +11,7 @@
 //   -> same, PLUS writes physical.stockStatus / physical.cj.lastSyncedAt
 //      for the matching product doc in catalog/products.list
 
-const { setCors, cjFetch, writeSyncLog, getProductsDoc, saveProductsDoc } = require('./cj-shared');
+const { setCors, cjFetch, writeSyncLog, updateProductsList } = require('./cj-shared');
 
 // CJ returns one or more warehouse/area rows per variant — never assume a
 // single number is the whole picture (README §5.4). "In stock" = any
@@ -66,19 +66,18 @@ module.exports = async (req, res) => {
     // ---- optional Firestore write-back ----
     if (String(req.query.sync || '') === '1' && req.query.productId) {
       const productId = String(req.query.productId);
-      const doc = await getProductsDoc();
-      const list = Array.isArray(doc.list) ? doc.list : [];
-      const idx = list.findIndex(p => p && String(p.id) === productId);
-      if (idx !== -1) {
+      const anyInStock = Object.values(stock).some(s => s.inStock);
+      await updateProductsList((list) => {
+        const idx = list.findIndex(p => p && String(p.id) === productId);
+        if (idx === -1) return { list, result: false };
         const p = { ...list[idx] };
         const phys = { ...(p.physical || {}) };
-        const anyInStock = Object.values(stock).some(s => s.inStock);
         phys.stockStatus = anyInStock ? 'in_stock' : 'out_of_stock';
         phys.cj = { ...(phys.cj || {}), lastSyncedAt: new Date().toISOString() };
         p.physical = phys;
         list[idx] = p;
-        await saveProductsDoc(list);
-      }
+        return { list, result: true };
+      });
     }
 
     return res.status(200).json({ ok: true, stock, errors: Object.keys(errors).length ? errors : undefined });

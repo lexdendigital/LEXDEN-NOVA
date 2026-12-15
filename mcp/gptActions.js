@@ -57,7 +57,9 @@ function firstSentence(text, max = 200) {
 // MCP result -> plain JSON the GPT can read.
 function flattenResult(result) {
   const parts = Array.isArray(result && result.content) ? result.content : [];
-  const texts = parts.filter((p) => p && p.type === 'text').map((p) => p.text);
+  // Public-written content (mcp/lib/risk.js wrapUntrusted): parse the
+  // original JSON; the notice travels as its own response field.
+  const texts = result && result.untrusted ? result.untrusted.raw : parts.filter((p) => p && p.type === 'text').map((p) => p.text);
   const other = parts.filter((p) => p && p.type !== 'text').length;
   let value;
   if (texts.length === 1) {
@@ -65,7 +67,7 @@ function flattenResult(result) {
   } else {
     value = texts.join('\n');
   }
-  return { value, nonTextParts: other };
+  return { value, nonTextParts: other, untrustedNotice: result && result.untrusted ? result.untrusted.notice : null };
 }
 
 function clip(value) {
@@ -306,6 +308,7 @@ function mountGpt(app, { collectTools, baseUrl, identityChecks, verifyToken }) {
         ok: !isError, tool: name, isError,
         ...(isError ? { error: clip(flat.value) } : { result: clip(flat.value) }),
         ...(flat.nonTextParts ? { note: `${flat.nonTextParts} non-text part(s) were omitted.` } : {}),
+        ...(flat.untrustedNotice ? { untrustedPublicContent: true, warning: flat.untrustedNotice } : {}),
       });
     }));
   }

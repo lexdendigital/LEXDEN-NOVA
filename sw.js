@@ -10,13 +10,15 @@
       window(s) once, so even an installed PWA that was left open updates itself.
    4. Firebase Cloud Messaging background push.
    Catalog DATA always comes live from Firestore; it is never read from here. */
-const CACHE_VERSION = 'nova-shell-v4';
+const CACHE_VERSION = 'nova-shell-v9';
 const SHELL_FILES = [
-  './', './index.html', './manifest.json', './css/app.css',
-  './js/firebase.js', './js/data.js', './js/state.js', './js/core.js', './js/support.js',
+  './', './index.html', './manifest.json', './css/app.css', './css/nova-brand.css', './css/christmas.css', './assets/brand/nova-mark.svg',
+  './js/firebase.js', './js/data.js', './js/seasonal.js', './js/public-view.js', './js/catalog-shards.js', './js/state.js', './js/core.js', './js/support.js',
   './js/shopper.js', './js/password-visibility.js', './js/nova-ai.js', './js/update.js', './js/boot.js',
-  // admin portal + creator workspace (their own pages)
-  './admin/', './admin/index.html', './admin/admin.js', './admin/main.js',
+  // admin sign-in page + creator workspace (their own pages). The admin
+  // console itself is never cached: the server sends it to the verified
+  // admin only, straight into memory (admin/gate.js).
+  './admin/', './admin/index.html', './admin/gate.js', './admin/main.js',
   './creator/', './creator/index.html', './creator/creator.js', './creator/main.js',
 ];
 

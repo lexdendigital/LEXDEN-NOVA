@@ -48,7 +48,7 @@ function screenHome(){
       <div class="hscroll">
         ${DB.services.slice(0,4).map(s=>`
           <div class="card card-sm" style="padding:16px;cursor:pointer;" onclick="navigate('#service')" role="button">
-            <div style="font-size:24px;margin-bottom:8px;">${s.ic}</div>
+            <div style="font-size:24px;margin-bottom:8px;" aria-hidden="true">${serviceIcon(s.ic)}</div>
             <div style="font-weight:700;font-size:13px;margin-bottom:4px;">${escapeHtml(s.title)}</div>
             <div class="text-2" style="font-size:11.5px;line-height:1.5;">${escapeHtml(s.desc)}</div>
           </div>`).join('')}
@@ -85,7 +85,7 @@ function heroFeedHtml(){
         const cover = (p.media||[])[0];
         const isVideo = cover && cover.type==='video';
         return `
-        <div class="feed-hero" onclick="navigate('#feed/${p.id}')" role="button">
+        <div class="feed-hero" onclick="navigate(${jsArg('#feed/'+p.id)})" role="button">
           ${cover?(isVideo
             ? `<video src="${cldOptimize(cover.url, 720)}" preload="metadata" muted autoplay loop playsinline class="feed-hero-media"></video>`
             : `<img src="${cldOptimize(cover.url, 600)}" alt="" loading="lazy" class="feed-hero-media">`)
@@ -98,7 +98,7 @@ function heroFeedHtml(){
               <div class="feed-hero-name">${escapeHtml(DB.content.appName||'LEXDEN NOVA')}</div>
               <div class="feed-hero-sub">${escapeHtml(DB.content.appName||'LEXDEN NOVA')} · Sponsored update</div>
             </div>
-            <button class="btn btn-primary btn-sm feed-hero-btn" onclick="event.stopPropagation(); navigate('#feed/${p.id}')">View</button>
+            <button class="btn btn-primary btn-sm feed-hero-btn" onclick="event.stopPropagation(); navigate(${jsArg('#feed/'+p.id)})">View</button>
           </div>
         </div>`;
       }).join('')}
@@ -115,7 +115,7 @@ function featuredPostsHtml(){
     const cover = (p.media||[])[0];
     const isVideo = cover && cover.type==='video';
     return `
-    <div class="card card-sm feed-card" style="overflow:hidden;cursor:pointer;position:relative;" onclick="navigate('#feed/${p.id}')">
+    <div class="card card-sm feed-card" style="overflow:hidden;cursor:pointer;position:relative;" onclick="navigate(${jsArg('#feed/'+p.id)})">
       ${cover?(isVideo
         ? `<video src="${cldOptimize(cover.url, 400)}" preload="none" muted playsinline style="width:100%;aspect-ratio:1/1;object-fit:cover;"></video>`
         : `<img src="${cldOptimize(cover.url, 400)}" alt="" loading="lazy" style="width:100%;aspect-ratio:1/1;object-fit:cover;">`)
@@ -149,7 +149,7 @@ function screenFeedList(){
         const cover = (p.media||[])[0];
         const isVideo = cover && cover.type==='video';
         return `
-        <div class="card" style="overflow:hidden;cursor:pointer;display:flex;gap:12px;padding:10px;align-items:center;" onclick="navigate('#feed/${p.id}')">
+        <div class="card" style="overflow:hidden;cursor:pointer;display:flex;gap:12px;padding:10px;align-items:center;" onclick="navigate(${jsArg('#feed/'+p.id)})">
           <div style="width:72px;height:72px;flex:none;border-radius:10px;overflow:hidden;background:var(--surface);">
             ${cover?(isVideo
               ? `<video src="${cldOptimize(cover.url, 200)}" preload="none" muted playsinline style="width:100%;height:100%;object-fit:cover;"></video>`
@@ -214,13 +214,13 @@ function screenFeedDetail(id){
     </div>
     <div class="flex gap-8" style="margin-top:10px;">
       <span class="feed-like-anim" style="display:inline-flex;">${feedLikeButtonHtml(p.id)}</span>
-      <button class="wish-btn feed-share-anim" onclick="event.stopPropagation(); shareFeedPost('${p.id}')" style="position:static;background:var(--card);width:auto;border-radius:16px;padding:6px 12px;display:inline-flex;align-items:center;gap:5px;" aria-label="Share">
+      <button class="wish-btn feed-share-anim" onclick="event.stopPropagation(); shareFeedPost(${jsArg(p.id)})" style="position:static;background:var(--card);width:auto;border-radius:16px;padding:6px 12px;display:inline-flex;align-items:center;gap:5px;" aria-label="Share">
         ${icon('share')}<span class="small" style="line-height:1;font-weight:600;">Share</span>
       </button>
     </div>
     <div style="font-size:14px;line-height:1.7;margin-top:6px;">${formatFeedText(p.body)}</div>
     ${linkedProducts.length?`<div class="section" style="margin-top:16px;">
-      ${linkedProducts.map(linked=>`<div class="card" style="padding:14px;margin-bottom:10px;cursor:pointer;" onclick="navigate('#product/${linked.id}')">
+      ${linkedProducts.map(linked=>`<div class="card" style="padding:14px;margin-bottom:10px;cursor:pointer;" onclick="navigate(${jsArg('#product/'+linked.id)})">
       <div class="flex gap-8" style="align-items:center;">
         <img src="${cldOptimize(linked.image, 100)}" loading="lazy" style="width:52px;height:52px;border-radius:10px;object-fit:cover;">
         <div><div style="font-weight:600;font-size:13.5px;">${escapeHtml(linked.name)}</div><div class="text-2 small">${fmtPrice(linked.salePrice||linked.price)} · Tap to view →</div></div>
@@ -233,7 +233,7 @@ function screenFeedDetail(id){
         ${related.map(rp=>{
           const cover = (rp.media||[])[0];
           const isVideo = cover && cover.type==='video';
-          return `<div class="card" style="overflow:hidden;cursor:pointer;display:flex;gap:12px;padding:10px;align-items:center;" onclick="navigate('#feed/${rp.id}')">
+          return `<div class="card" style="overflow:hidden;cursor:pointer;display:flex;gap:12px;padding:10px;align-items:center;" onclick="navigate(${jsArg('#feed/'+rp.id)})">
             <div style="width:56px;height:56px;flex:none;border-radius:9px;overflow:hidden;background:var(--surface);">
               ${cover?(isVideo
                 ? `<video src="${cldOptimize(cover.url, 160)}" preload="none" muted playsinline style="width:100%;height:100%;object-fit:cover;"></video>`
@@ -301,10 +301,10 @@ function screenProducts(){
     </div>
     <div class="filter-bar">
       <div class="chip-row" id="kindChips" aria-label="Filter by product format">
-        ${[['all','Everything'],['digital','Digital & services'],['physical','Physical products'],['free','Free']].map(([value,label])=>`<button class="chip ${f.kind===value?'active':''}" aria-pressed="${f.kind===value}" onclick="setDiscoveryKind('${value}')">${label}</button>`).join('')}
+        ${[['all','Everything'],['digital','Digital & services'],['physical','Physical products'],['free','Free']].map(([value,label])=>`<button class="chip ${f.kind===value?'active':''}" aria-pressed="${f.kind===value}" onclick="setDiscoveryKind(${jsArg(value)})">${label}</button>`).join('')}
       </div>
       <div class="chip-row" id="catChips">
-        ${cats.map(c=>`<button class="chip ${f.category===c.id?'active':''}" aria-pressed="${f.category===c.id}" onclick="setCategoryFilter('${c.id}')">${escapeHtml(c.name)}</button>`).join('')}
+        ${cats.map(c=>`<button class="chip ${f.category===c.id?'active':''}" aria-pressed="${f.category===c.id}" onclick="setCategoryFilter(${jsArg(c.id)})">${escapeHtml(c.name)}</button>`).join('')}
       </div>
       <div class="filter-row" id="priceFilterRow" style="position:relative;">
         ${priceFilterRowInnerHtml(f)}
@@ -414,9 +414,9 @@ function rerenderProductList(){
   const wrap = $('#productListWrap');
   if(wrap) wrap.innerHTML = productListOrEmpty(filteredProducts());
   const chips = $('#catChips');
-  if(chips) chips.innerHTML = DB.categories.map(c=>`<button class="chip ${appState.productFilters.category===c.id?'active':''}" aria-pressed="${appState.productFilters.category===c.id}" onclick="setCategoryFilter('${c.id}')">${escapeHtml(c.name)}</button>`).join('');
+  if(chips) chips.innerHTML = DB.categories.map(c=>`<button class="chip ${appState.productFilters.category===c.id?'active':''}" aria-pressed="${appState.productFilters.category===c.id}" onclick="setCategoryFilter(${jsArg(c.id)})">${escapeHtml(c.name)}</button>`).join('');
   const kinds = $('#kindChips');
-  if(kinds) kinds.innerHTML = [['all','Everything'],['digital','Digital & services'],['physical','Physical products'],['free','Free']].map(([value,label])=>`<button class="chip ${appState.productFilters.kind===value?'active':''}" aria-pressed="${appState.productFilters.kind===value}" onclick="setDiscoveryKind('${value}')">${label}</button>`).join('');
+  if(kinds) kinds.innerHTML = [['all','Everything'],['digital','Digital & services'],['physical','Physical products'],['free','Free']].map(([value,label])=>`<button class="chip ${appState.productFilters.kind===value?'active':''}" aria-pressed="${appState.productFilters.kind===value}" onclick="setDiscoveryKind(${jsArg(value)})">${label}</button>`).join('');
   const si = $('#searchInput');
   if(si && document.activeElement !== si) si.value = appState.productFilters.q;
   const priceRow = $('#priceFilterRow');
@@ -553,15 +553,15 @@ function screenProductDetail(id){
     <div class="flex" style="justify-content:space-between;align-items:center;margin-bottom:10px;">
       <button class="btn btn-ghost btn-sm" onclick="history.back()">← Back</button>
       <div class="flex gap-8">
-        <button class="wish-btn" onclick="shareProduct('${p.id}')" style="position:static;background:var(--card);" aria-label="Share">${icon('share')}</button>
-        <button class="wish-btn ${isWished(p.id)?'active':''}" data-wish-id="${p.id}" onclick="toggleWish('${p.id}')" style="position:static;background:var(--card);">${icon(isWished(p.id)?'heartFill':'heart')}</button>
+        <button class="wish-btn" onclick="shareProduct(${jsArg(p.id)})" style="position:static;background:var(--card);" aria-label="Share">${icon('share')}</button>
+        <button class="wish-btn ${isWished(p.id)?'active':''}" data-wish-id="${escapeHtml(p.id)}" onclick="toggleWish(${jsArg(p.id)})" style="position:static;background:var(--card);">${icon(isWished(p.id)?'heartFill':'heart')}</button>
       </div>
     </div>
     <div class="product-detail-main">
     <div class="pd-gallery-column">
     <div class="pd-media" id="pdMediaMain">${mediaHtml(main, true)}</div>
     ${media.length>1?`<div class="hscroll" style="margin-bottom:16px;">
-      ${media.map((m,i)=>`<div class="pd-thumb" onclick="setActiveMedia('${p.id}',${i})">
+      ${media.map((m,i)=>`<div class="pd-thumb" onclick="setActiveMedia(${jsArg(p.id)},${i})">
         ${m.type==='image'?`<img src="${cldOptimize(m.url, 160)}" alt="" loading="lazy">`:`<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#000;color:#fff;font-size:18px;">▶</div>`}
       </div>`).join('')}
     </div>`:''}
@@ -572,7 +572,9 @@ function screenProductDetail(id){
         <span class="pd-price" id="pdCurrentPrice">${selectedEffectivePrice===0?'Free':fmtPrice(selectedEffectivePrice)}</span>
         ${selectedSalePrice!==null?`<span class="pd-old" id="pdOldPrice">${fmtPrice(selectedBasePrice)}</span>`:''}
         ${selectedDiscount>0?`<span class="chip" id="pdDiscountBadge" style="background:var(--accent-2);color:#fff;">-${selectedDiscount}% OFF</span>`:''}
+        ${seasonBadge(p)}
       </div>
+      ${seasonEndNote(p)}
       <div class="flex gap-8 mt-8" style="align-items:center;">
         ${stats.count
           ? `<span class="stars">${starString(stats.rating)}</span><span class="text-2 small">(${stats.count} review${stats.count===1?'':'s'})</span>`
@@ -585,7 +587,7 @@ function screenProductDetail(id){
       ${descLong?`<button class="btn-sm btn-ghost" id="pdDescToggle" style="padding:2px 0;color:var(--accent);" onclick="toggleDescExpand()">See more</button>`:''}
       <div class="chip-row mt-8">${(p.tags||[]).map(t=>`<span class="chip">${escapeHtml(t)}</span>`).join('')}</div>
       ${productVariantSelector(p)}
-      ${p.fileUrl && !isFreeProduct(p) ? `<div class="text-2 small" style="margin-top:8px;">📄 Instant PDF download the moment payment is confirmed</div>` : ''}
+      ${(p.fileUrl || p.hasFile) && !isFreeProduct(p) ? `<div class="text-2 small" style="margin-top:8px;">📄 Instant PDF download the moment payment is confirmed</div>` : ''}
       ${p.productType==='PHYSICAL' ? physicalStockBlock(p) : ''}
     </div>
 
@@ -597,7 +599,7 @@ function screenProductDetail(id){
     <div class="detail-block">
       <h3>Details</h3>
       ${detailSpecs.map(([k,v])=>`<div class="spec-row"><span>${escapeHtml(k)}</span><span>${escapeHtml(v)}</span></div>`).join('')}
-      <div class="spec-row"><span>Item code</span><span class="mono">${p.itemCode} <button class="btn-sm btn-ghost" style="padding:2px 6px;" onclick="copyCode('${p.itemCode}')">copy</button></span></div>
+      <div class="spec-row"><span>Item code</span><span class="mono">${p.itemCode} <button class="btn-sm btn-ghost" style="padding:2px 6px;" onclick="copyCode(${jsArg(p.itemCode)})">copy</button></span></div>
       ${p.productType==='PHYSICAL' && p.physical ? `
         ${p.physical.weight?`<div class="spec-row"><span>Weight</span><span>${escapeHtml(p.physical.weight)}</span></div>`:''}
         ${p.physical.dimensions?`<div class="spec-row"><span>Dimensions</span><span>${escapeHtml(p.physical.dimensions)}</span></div>`:''}
@@ -629,11 +631,11 @@ function screenProductDetail(id){
       <div id="reviewFormWrap"></div>
       ${reviews.length? reviews.slice(0,3).map(r=>`
         <div class="review-card">
-          <div class="avatar">${r.name.slice(0,2).toUpperCase()}</div>
+          <div class="avatar">${escapeHtml(String(r.name||'').slice(0,2).toUpperCase())}</div>
           <div>
-            <div class="flex gap-8" style="align-items:center;flex-wrap:wrap;"><strong style="font-size:13.5px;">${escapeHtml(r.name)}</strong><span class="stars" style="font-size:11px;">${'★'.repeat(r.rating)}${'☆'.repeat(5-r.rating)}</span>${r.verifiedPurchase?`<span class="chip" style="background:var(--success,#1aa36b);color:#fff;font-size:10.5px;padding:2px 7px;">✓ Verified Purchase</span>`:''}</div>
+            <div class="flex gap-8" style="align-items:center;flex-wrap:wrap;"><strong style="font-size:13.5px;">${escapeHtml(r.name)}</strong><span class="stars" style="font-size:11px;">${'★'.repeat(clampRating(r.rating))}${'☆'.repeat(5-clampRating(r.rating))}</span>${r.verifiedPurchase?`<span class="chip" style="background:var(--success,#1aa36b);color:#fff;font-size:10.5px;padding:2px 7px;">✓ Verified Purchase</span>`:''}</div>
             <p class="text-2" style="font-size:13px;margin-top:2px;">${escapeHtml(r.text)}</p>
-            <span class="small text-2">${r.date}</span>
+            <span class="small text-2">${escapeHtml(r.date||'')}</span>
           </div>
         </div>`).join('') : `<p class="text-2 small" style="padding:12px 0;">No reviews yet — be the first!</p>`}
     </div>
@@ -741,7 +743,7 @@ function screenService(){
     <h1 class="screen-title">Our Services</h1>
     <p class="screen-sub">What you get with LEXDEN NOVA</p>
     <div class="section">
-      ${services.map(s=>`<div class="card service-card"><div class="sic">${s.ic}</div><div><h3 style="font-size:14.5px;margin-bottom:3px;">${s.title}</h3><p class="text-2 small">${s.desc}</p></div></div>`).join('')}
+      ${services.map(s=>`<div class="card service-card"><div class="sic" aria-hidden="true">${serviceIcon(s.ic)}</div><div><h3 style="font-size:14.5px;margin-bottom:3px;">${escapeHtml(s.title)}</h3><p class="text-2 small">${escapeHtml(s.desc)}</p></div></div>`).join('')}
     </div>
     <div class="section">
       <div class="section-head"><h2>How it works</h2></div>
@@ -753,8 +755,8 @@ function screenService(){
       <div class="section-head"><h2>FAQ</h2></div>
       <div class="card" style="padding:4px 16px;">
         ${DB.faqs.map(f=>`
-          <div class="faq-item" id="faq-${f.id}">
-            <div class="faq-q" onclick="toggleFaq('${f.id}')"><span>${escapeHtml(f.q)}</span><span class="chev">⌄</span></div>
+          <div class="faq-item" id="faq-${escapeHtml(f.id)}">
+            <div class="faq-q" onclick="toggleFaq(${jsArg(f.id)})"><span>${escapeHtml(f.q)}</span><span class="chev">⌄</span></div>
             <div class="faq-a">${escapeHtml(f.a)}</div>
           </div>`).join('')}
       </div>
@@ -965,7 +967,7 @@ function applyPendingFeedLikeIfAny(){
 // hero card, grid card) gets updated in place so counts never drift out of
 // sync between screens without a full re-render.
 function rerenderFeedLikeButtons(id){
-  document.querySelectorAll(`[data-like-id="${id}"]`).forEach(el=>{
+  document.querySelectorAll(`[data-like-id="${escapeHtml(id)}"]`).forEach(el=>{
     el.outerHTML = feedLikeButtonHtml(id);
   });
 }
@@ -983,7 +985,7 @@ function feedLikeButtonHtml(id, small){
   const showCount = count >= LIKE_COUNT_THRESHOLD;
   const showLabel = !small;
   const expand = showCount || showLabel;
-  return `<button class="wish-btn ${liked?'active':''}" data-like-id="${id}" onclick="event.stopPropagation(); toggleFeedLike('${id}')" style="position:static;background:var(--card);display:inline-flex;align-items:center;gap:5px;${expand?'width:auto;border-radius:16px;padding:6px 12px;':(small?'width:28px;height:28px;padding:0;border-radius:50%;':'width:32px;height:32px;padding:0;border-radius:50%;')}" aria-label="Like">
+  return `<button class="wish-btn ${liked?'active':''}" data-like-id="${escapeHtml(id)}" onclick="event.stopPropagation(); toggleFeedLike(${jsArg(id)})" style="position:static;background:var(--card);display:inline-flex;align-items:center;gap:5px;${expand?'width:auto;border-radius:16px;padding:6px 12px;':(small?'width:28px;height:28px;padding:0;border-radius:50%;':'width:32px;height:32px;padding:0;border-radius:50%;')}" aria-label="Like">
     ${icon(liked?'thumbUpFill':'thumbUp')}${showLabel?`<span class="small" style="line-height:1;font-weight:600;">Like</span>`:''}${showCount?`<span class="small" style="line-height:1;">${formatLikeCount(count)}</span>`:''}
   </button>`;
 }
@@ -1418,11 +1420,11 @@ function epDropdown(field, options, placeholder){
   const sel = norm.find(o=>o.value===val);
   return `
   <div class="csel" id="csel_ep_${field}">
-    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="toggleEpSelect('${field}')">
+    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="toggleEpSelect(${jsArg(field)})">
       <span>${escapeHtml(sel?sel.label:placeholder)}</span><span class="csel-arrow">▾</span>
     </button>
     <div class="csel-panel">
-      ${norm.map(o=>`<div class="csel-opt ${o.value===val?'active':''}" onclick="pickEpOption('${field}','${jsStr(o.value)}')">${escapeHtml(o.label)}</div>`).join('')}
+      ${norm.map(o=>`<div class="csel-opt ${o.value===val?'active':''}" onclick="pickEpOption(${jsArg(field)},${jsArg(o.value)})">${escapeHtml(o.label)}</div>`).join('')}
     </div>
   </div>`;
 }
@@ -1645,11 +1647,11 @@ function cpDropdown(field, options, placeholder){
   const sel = norm.find(o=>o.value===val);
   return `
   <div class="csel" id="csel_cp_${field}">
-    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="toggleCpSelect('${field}')">
+    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="toggleCpSelect(${jsArg(field)})">
       <span>${escapeHtml(sel?sel.label:placeholder)}</span><span class="csel-arrow">▾</span>
     </button>
     <div class="csel-panel">
-      ${norm.map(o=>`<div class="csel-opt ${o.value===val?'active':''}" onclick="pickCpOption('${field}','${jsStr(o.value)}')">${escapeHtml(o.label)}</div>`).join('')}
+      ${norm.map(o=>`<div class="csel-opt ${o.value===val?'active':''}" onclick="pickCpOption(${jsArg(field)},${jsArg(o.value)})">${escapeHtml(o.label)}</div>`).join('')}
     </div>
   </div>`;
 }
@@ -1808,7 +1810,7 @@ function authLogoBlock(title, sub){
   const c = DB.content;
   return `
     <div class="auth-logo">
-      <img src="${c.logoUrl||DEFAULT_LOGO_DATA_URI}" alt="" onerror="this.src='${DEFAULT_LOGO_DATA_URI}'">
+      <img src="${escapeHtml(c.logoUrl||DEFAULT_LOGO_DATA_URI)}" alt="" onerror="this.onerror=null;this.src=DEFAULT_LOGO_DATA_URI">
       <span class="name">${escapeHtml(c.appName||'LEXDEN NOVA')}</span>
     </div>
     <h1 class="auth-title">${title}</h1>
@@ -2314,11 +2316,11 @@ function wizardDropdown(field, options, placeholder){
   const sel = norm.find(o=>o.value===val);
   return `
   <div class="csel" id="csel_${field}">
-    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="toggleWizardSelect('${field}')">
+    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="toggleWizardSelect(${jsArg(field)})">
       <span>${escapeHtml(sel?sel.label:placeholder)}</span><span class="csel-arrow">▾</span>
     </button>
     <div class="csel-panel">
-      ${norm.map(o=>`<div class="csel-opt ${o.value===val?'active':''}" onclick="pickWizardOption('${field}','${jsStr(o.value)}')">${escapeHtml(o.label)}</div>`).join('')}
+      ${norm.map(o=>`<div class="csel-opt ${o.value===val?'active':''}" onclick="pickWizardOption(${jsArg(field)},${jsArg(o.value)})">${escapeHtml(o.label)}</div>`).join('')}
     </div>
   </div>`;
 }
@@ -2408,7 +2410,7 @@ function clearSignupAvatar(){
 function showLoginNoAccountPrompt(email){
   const el = $('#loginErr');
   if(!el) return;
-  el.innerHTML = `We couldn't find an account for that email. <a onclick="startSignupFlow('${jsStr(email)}')" style="text-decoration:underline;cursor:pointer;">Create one?</a>`;
+  el.innerHTML = `We couldn't find an account for that email. <a onclick="startSignupFlow(${jsArg(email)})" style="text-decoration:underline;cursor:pointer;">Create one?</a>`;
 }
 async function handleEmailLogin(){
   const email = ($('#loginEmail')?.value||'').trim();
@@ -2511,7 +2513,7 @@ function pendingPaymentsHtml(pending){
         <div style="font-weight:700;">${escapeHtml(entry.productName||'Order')}</div>
         <div class="text-2 small mono">Ref: ${escapeHtml(entry.reference)}</div>
         <div class="text-2 small" style="margin:4px 0 10px;">Payment received — still confirming delivery. This retries automatically, or tap below.</div>
-        <button class="btn btn-outline btn-sm" onclick="retrySinglePendingPayment('${entry.reference}').then(()=>{ if(location.hash==='#orders') render(); })">Retry now</button>
+        <button class="btn btn-outline btn-sm" onclick="retrySinglePendingPayment(${jsArg(entry.reference)}).then(()=>{ if(location.hash==='#orders') render(); })">Retry now</button>
       </div>`).join('')}
   </div>`;
 }
@@ -2527,10 +2529,13 @@ function orderDownloadHtml(o){
   if(o.status!=='success') return '';
   const pid = orderProductId(o);
   const prod = pid ? findProduct(pid) : null;
-  if(prod && prod.secureDelivery && (o.paystackReference||o.reference)) return `<div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" onclick="openSecureAccess('${jsStr(o.paystackReference||o.reference)}')">🎓 Get course access</button></div>`;
+  if(prod && prod.secureDelivery && (o.paystackReference||o.reference)) return `<div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" onclick="openSecureAccess(${jsArg(o.paystackReference||o.reference)})">🎓 Get course access</button></div>`;
   const link = prod && (prod.deliveryLink || prod.fileUrl);
-  if(!link) return '';
-  return `<div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" onclick="forceDownloadFile('${jsStr(link)}','${jsStr(downloadFilenameFor(prod))}')">⬇️ Download</button></div>`;
+  if(link) return `<div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" onclick="forceDownloadFile(${jsArg(link)},${jsArg(downloadFilenameFor(prod))})">⬇️ Download</button></div>`;
+  // Paid downloads: the link is issued by the server for this buyer's own order.
+  const ref = o.paystackReference || o.reference;
+  if(prod && prod.hasDownload && ref) return `<div style="margin-top:10px;"><button type="button" class="btn btn-primary btn-sm" onclick="openOrderDownload(${jsArg(ref)},${jsArg(downloadFilenameFor(prod))})">⬇️ Download</button></div>`;
+  return '';
 }
 function orderDisplayName(o){
   return (o.items&&o.items[0]&&o.items[0].name) || o.productName || 'Order';

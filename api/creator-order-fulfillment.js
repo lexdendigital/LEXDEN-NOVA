@@ -15,7 +15,8 @@ const { FULFILLMENT_STATES, assertFulfillmentTransition, assertActorMayTransitio
 
 function isOwnedByBuyer(fulfillment, decoded) {
   return !!(fulfillment.buyerUid && fulfillment.buyerUid === decoded.uid)
-    || !!(fulfillment.buyerEmail && decoded.email && fulfillment.buyerEmail === decoded.email);
+    // Email ownership only for a VERIFIED email (NOVA 2.0 #8).
+    || !!(fulfillment.buyerEmail && decoded.email && decoded.email_verified === true && fulfillment.buyerEmail === decoded.email);
 }
 
 module.exports = async function handler(req, res) {

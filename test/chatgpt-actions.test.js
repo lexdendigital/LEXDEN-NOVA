@@ -15,6 +15,7 @@ const chatgpt = require('../mcp/lib/chatgptClient');
 const gpt = require('../mcp/gptActions');
 const mcpIndex = require('../mcp/index');
 const tokens = require('../mcp/lib/tokens');
+const { makeAdminIdentityCheck } = require('../mcp/lib/adminIdentity');
 
 const SECRET = 's'.repeat(32);
 function withEnv(env, fn) {
@@ -168,11 +169,17 @@ function startServer({ kind, who }) {
   const app = express();
   app.use(express.json());
   process.env.MCP_BASE_URL = 'https://example.test';
-  const verifyToken = async (t) => (t === 'good' ? { clientId: 'lexden-chatgpt', scope: kind === 'admin' ? 'admin offline_access' : 'creator offline_access', expiresAt: Math.floor(Date.now() / 1000) + 600, email: who.email, uid: who.uid, resource: null } : null);
+  const verifyToken = async (t) => (t === 'good' ? { clientId: 'lexden-chatgpt', scope: kind === 'admin' ? 'admin offline_access' : 'creator offline_access', expiresAt: Math.floor(Date.now() / 1000) + 600, email: who.email, uid: who.uid, resource: null, authTime: Math.floor(Date.now() / 1000) - 60 } : null);
+  // The real admin identity check, with the Firebase account looked up from a
+  // stand-in (the admin, verified, sessions valid since a day ago).
+  const adminCheck = makeAdminIdentityCheck({
+    getUser: async (uid) => ({ uid, email: who.email, emailVerified: true, disabled: false, tokensValidAfterTime: new Date(Date.now() - 86400000).toUTCString() }),
+    log: () => {},
+  });
   gpt.mountGpt(app, {
     collectTools: (k, a) => mcpIndex.collectTools(k, a),
     baseUrl: () => 'https://example.test',
-    identityChecks: { admin: mcpIndex.adminIdentityCheck, creator: async () => ({ ok: true }) },
+    identityChecks: { admin: adminCheck, creator: async () => ({ ok: true }) },
     verifyToken,
   });
   return new Promise((resolve) => {
@@ -230,6 +237,9 @@ async function actionsAdminScenario() {
     const list = await J(`${url}/gpt/admin/call`, { method: 'POST', headers: auth, body: JSON.stringify({ tool: 'nova_list_creator_applications', arguments: { status: 'SUBMITTED' } }) });
     assert.equal(list.body.ok, true);
     assert.equal(list.body.result.applications[0].uid, 'cu1');
+    // #17: applicant-written content is flagged for the GPT as untrusted data.
+    assert.equal(list.body.untrustedPublicContent, true);
+    assert.match(list.body.warning, /written by members of the public/);
 
     // confirm gate: missing confirm -> 400 with guidance, and nothing changed
     const noConfirm = await J(`${url}/gpt/admin/call`, { method: 'POST', headers: auth, body: JSON.stringify({ tool: 'nova_review_creator_application', arguments: { uid: 'cu1', action: 'approve' } }) });

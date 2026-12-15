@@ -51,9 +51,12 @@
 //      OAuth-shaped {error, error_description} on every failure path.
 
 const crypto = require('crypto');
-const { getAuthAdmin, isAdminEmail, getDb, FieldValue } = require('../api/affiliate/shared');
+const { getAuthAdmin, getDb, FieldValue } = require('../api/affiliate/shared');
 const tokens = require('./lib/tokens');
 const chatgpt = require('./lib/chatgptClient');
+const redirectPolicy = require('./lib/redirectPolicy');
+const adminGuard = require('../api/admin/guard');
+const adminIdentity = require('./lib/adminIdentity');
 
 const DEFAULT_REDIRECT_URIS = [
   'https://claude.ai/api/mcp/auth_callback',
@@ -113,7 +116,12 @@ async function getRegisteredClient(clientId) {
   return snap.exists ? snap.data() : null;
 }
 
-function firebaseSignInHtml({ authError }) {
+function escHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function firebaseSignInHtml({ authError, clientName, redirectUri }) {
+  const who = redirectPolicy.describe(redirectUri);
   // Same firebaseConfig as index.html / affiliate/index.html — the
   // apiKey is not a secret (it's already public in both of those
   // bundles); what actually gates access is the email check below.
@@ -144,17 +152,23 @@ function firebaseSignInHtml({ authError }) {
   <div class="card">
     <h1>Connect your AI assistant to LEXDEN NOVA</h1>
     <p class="sub">Sign in with the admin account to authorize this assistant to access your admin tools.</p>
+    <p class="sub" id="consent"><strong>${escHtml(clientName || 'An AI assistant')}</strong> (${escHtml(who.label)}) is asking for <strong>full access to the admin tools</strong>. Only continue if you started this yourself from that app.</p>
+    <p class="sub">The approval will be sent to:<br><code style="word-break:break-all">${escHtml(redirectUri)}</code></p>
     <div class="err" id="err">${authError ? String(authError).replace(/</g, '&lt;') : ''}</div>
     <input id="email" type="email" placeholder="Admin email" autocomplete="username">
     <div class="password-visibility-wrap">
       <input id="pass" type="password" placeholder="Password" autocomplete="current-password">
       <button type="button" class="password-visibility-toggle" id="toggle-pass" aria-label="Show password" aria-controls="pass" aria-pressed="false" title="Show password"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
     </div>
+    <div id="mfaBox" style="display:none">
+      <p class="sub">Enter the 6-digit code from your authenticator app.</p>
+      <input id="mfaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+    </div>
     <button id="btn">Sign In &amp; Authorize</button>
   </div>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-    import { getAuth, signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { getAuth, signInWithEmailAndPassword, getMultiFactorResolver, TotpMultiFactorGenerator } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     const app = initializeApp({
       apiKey: "AIzaSyBk4WD0D5m6386sb62KC-5KKMpUuOLC9fs",
       authDomain: "lexden-nova.firebaseapp.com",
@@ -178,13 +192,43 @@ function firebaseSignInHtml({ authError }) {
     const btn = document.getElementById('btn');
     const err = document.getElementById('err');
     const qs = new URLSearchParams(location.search);
+    // Two-step sign-in: when the admin account has an authenticator app, the
+    // password alone is not enough. The code box appears and the sign-in is
+    // finished with the 6-digit code.
+    let resolver = null;
+    const mfaBox = document.getElementById('mfaBox');
+    const mfaCode = document.getElementById('mfaCode');
+    async function finishSecondStep() {
+      const code = (mfaCode.value || '').replace(/\s+/g, '');
+      if (!/^\d{6}$/.test(code)) throw new Error('Enter the 6-digit code from your authenticator app.');
+      const hint = resolver.hints.find((h) => h.factorId === TotpMultiFactorGenerator.FACTOR_ID);
+      if (!hint) throw new Error('This account uses a second step this page does not support.');
+      const assertion = TotpMultiFactorGenerator.assertionForSignIn(hint.uid, code);
+      return resolver.resolveSignIn(assertion);
+    }
     btn.onclick = async () => {
       err.textContent = '';
       btn.disabled = true; btn.textContent = 'Signing in…';
       try {
-        const email = document.getElementById('email').value.trim();
-        const pass = document.getElementById('pass').value;
-        const result = await signInWithEmailAndPassword(auth, email, pass);
+        let result;
+        if (resolver) {
+          result = await finishSecondStep();
+        } else {
+          const email = document.getElementById('email').value.trim();
+          const pass = document.getElementById('pass').value;
+          try {
+            result = await signInWithEmailAndPassword(auth, email, pass);
+          } catch (e) {
+            if (e && e.code === 'auth/multi-factor-auth-required') {
+              resolver = getMultiFactorResolver(auth, e);
+              mfaBox.style.display = 'block';
+              mfaCode.focus();
+              btn.disabled = false; btn.textContent = 'Verify code & Authorize';
+              return;
+            }
+            throw new Error('Incorrect email or password.');
+          }
+        }
         const idToken = await result.user.getIdToken();
         const resp = await fetch('/authorize/complete', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -200,8 +244,9 @@ function firebaseSignInHtml({ authError }) {
         if (!resp.ok || !data.redirect) throw new Error(data.error_description || data.error || 'Sign-in failed.');
         location.href = data.redirect;
       } catch (e) {
-        err.textContent = e.message || 'Sign-in failed.';
-        btn.disabled = false; btn.textContent = 'Sign In & Authorize';
+        const wrongCode = resolver && e && /invalid-verification-code|invalid-code|code-expired/.test(String(e.code || ''));
+        err.textContent = wrongCode ? 'That code did not work. Check the app and try again.' : (e.message || 'Sign-in failed.');
+        btn.disabled = false; btn.textContent = resolver ? 'Verify code & Authorize' : 'Sign In & Authorize';
       }
     };
   </script>
@@ -244,7 +289,12 @@ function registerRoutes(app) {
     const rid = reqId();
     const body = req.body || {};
     const clientId = crypto.randomBytes(16).toString('hex');
-    const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
+    const requested = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
+    const redirectUris = requested.filter((u) => redirectPolicy.adminRedirectAllowed(u)).slice(0, 5);
+    if (!redirectUris.length) {
+      logStep(rid, 'register REJECTED no acceptable redirect_uris');
+      return res.status(400).json({ error: 'invalid_redirect_uri', error_description: 'Each redirect URI must be a Claude or ChatGPT callback, an address listed in MCP_EXTRA_REDIRECT_URIS, or http://localhost.' });
+    }
     try {
       // FIX (§5): actually persist the registration so later steps can
       // validate against it — previously this client_id was handed back
@@ -281,7 +331,7 @@ function registerRoutes(app) {
     const { response_type, client_id, redirect_uri, code_challenge, code_challenge_method, resource } = req.query;
     const registered = await getRegisteredClient(client_id).catch(() => null);
     const redirectRegistered = !!(registered && Array.isArray(registered.redirectUris) && registered.redirectUris.includes(redirect_uri));
-    if (!redirect_uri || (!allowedRedirectUris().includes(redirect_uri) && !redirectRegistered && !chatgpt.staticRedirectOk(client_id, redirect_uri))) {
+    if (!redirect_uri || !redirectPolicy.adminRedirectAllowed(String(redirect_uri)) || (!allowedRedirectUris().includes(redirect_uri) && !redirectRegistered && !chatgpt.staticRedirectOk(client_id, redirect_uri))) {
       logStep(rid, 'authorize REJECTED redirect_uri not allowlisted', { client: client_id, redirect: redirect_uri });
       return res.status(400).send('This connector is not configured to send you back to that address. Check MCP_EXTRA_REDIRECT_URIS if this is a legitimate client.');
     }
@@ -303,7 +353,12 @@ function registerRoutes(app) {
       return res.redirect(url.toString());
     }
     logStep(rid, 'authorize', { client: client_id, redirect: redirect_uri, resource: resource || '(none)' });
-    res.set('Content-Type', 'text/html').send(firebaseSignInHtml({}));
+    res.set({
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': "frame-ancestors 'none'",
+    }).send(firebaseSignInHtml({ clientName: registered && registered.clientName, redirectUri: String(redirect_uri) }));
   });
 
   // ---- /authorize/complete (POST from the sign-in page's JS, body
@@ -314,20 +369,33 @@ function registerRoutes(app) {
     const p = params || {};
     const registered = await getRegisteredClient(p.client_id).catch(() => null);
     const redirectRegistered = !!(registered && Array.isArray(registered.redirectUris) && registered.redirectUris.includes(p.redirect_uri));
-    if (!p.redirect_uri || (!allowedRedirectUris().includes(p.redirect_uri) && !redirectRegistered && !chatgpt.staticRedirectOk(p.client_id, p.redirect_uri))) {
+    if (!p.redirect_uri || !redirectPolicy.adminRedirectAllowed(String(p.redirect_uri)) || (!allowedRedirectUris().includes(p.redirect_uri) && !redirectRegistered && !chatgpt.staticRedirectOk(p.client_id, p.redirect_uri))) {
       logStep(rid, 'authorize/complete REJECTED bad redirect_uri', { client: p.client_id });
       return res.status(400).json({ error: 'invalid_request', error_description: 'Unrecognized redirect_uri.' });
     }
     let decoded;
     try {
-      decoded = await getAuthAdmin().verifyIdToken(idToken);
-    } catch {
+      // true = also refuse a sign-in that was ended (password changed,
+      // signed out everywhere).
+      decoded = await getAuthAdmin().verifyIdToken(String(idToken || ''), true);
+    } catch (e) {
+      if (!adminGuard.isTokenProblem(e)) {
+        logStep(rid, 'authorize/complete 503 could not verify right now', { client: p.client_id });
+        return res.status(503).json({ error: 'temporarily_unavailable', error_description: 'Could not check that sign-in right now. Try again in a minute.' });
+      }
       logStep(rid, 'authorize/complete 401 firebase_ok=false', { client: p.client_id });
       return res.status(401).json({ error: 'access_denied', error_description: 'Could not verify that sign-in — try again.' });
     }
-    if (!isAdminEmail(decoded.email)) {
-      logStep(rid, 'authorize/complete 403 admin=false', { client: p.client_id });
-      return res.status(403).json({ error: 'access_denied', error_description: `${decoded.email || 'That account'} is not the LEXDEN NOVA admin account.` });
+    // The same rule as the admin console (api/admin/guard.js): listed AND
+    // verified admin email, signed in with the admin password, recently, the
+    // pinned account if ADMIN_ALLOWED_UIDS is set, and the second step when
+    // ADMIN_REQUIRE_MFA=1. The refusal never says which part failed.
+    const verdict = adminGuard.assessConsoleToken(decoded);
+    const provider = decoded && decoded.firebase && decoded.firebase.sign_in_provider;
+    if (!verdict.ok || decoded.email_verified !== true || provider !== 'password') {
+      logStep(rid, `authorize/complete 403 admin=false reason=${verdict.reason}`, { client: p.client_id });
+      const mfa = verdict.reason === 'mfa_required';
+      return res.status(403).json({ error: 'access_denied', error_description: mfa ? 'This connector needs the second verification step. Sign in again with your authenticator code.' : 'This account cannot authorise the admin connector.' });
     }
     const code = await tokens.createAuthCode({
       clientId: p.client_id,
@@ -338,6 +406,8 @@ function registerRoutes(app) {
       email: decoded.email,
       uid: decoded.uid,
       scope: normalizeScope(p.scope),
+      authTime: decoded.auth_time,
+      mfa: !!(decoded.firebase && decoded.firebase.sign_in_second_factor),
     });
     logStep(rid, 'authorize/complete 200 firebase_ok=true admin=true auth_code_issued', { client: p.client_id });
     const url = new URL(p.redirect_uri);
@@ -365,24 +435,29 @@ function registerRoutes(app) {
       const client = chatgpt.authenticateClient(body, req.headers);
       if (body.grant_type === 'authorization_code') {
         logStep(rid, 'token grant=authorization_code', { client: body.client_id });
-        const { email, uid, scope, clientId, resource } = await tokens.consumeAuthCode({
+        const { email, uid, scope, clientId, resource, authTime, mfa } = await tokens.consumeAuthCode({
           code: body.code, clientId: body.client_id || client.clientId, redirectUri: body.redirect_uri,
           codeVerifier: body.code_verifier, resource: body.resource || null,
           clientAuthenticated: client.authenticated,
         });
         assertAdminGrant(scope);
-        const access = await tokens.issueAccessToken({ email, uid, scope, clientId, resource });
-        const refresh_token = await tokens.issueRefreshToken({ email, uid, scope, clientId, resource });
+        assertAdminSignIn({ email, uid, authTime, mfa });
+        const access = await tokens.issueAccessToken({ email, uid, scope, clientId, resource, authTime, mfa });
+        const refresh_token = await tokens.issueRefreshToken({ email, uid, scope, clientId, resource, authTime, mfa });
         logStep(rid, 'token success', { client: clientId });
         return res.json({ access_token: access.token, token_type: 'Bearer', expires_in: access.expiresIn, refresh_token, scope });
       }
       if (body.grant_type === 'refresh_token') {
         logStep(rid, 'token grant=refresh_token', { client: body.client_id || '(unspecified)' });
-        const { email, uid, scope, clientId, resource } = await tokens.consumeRefreshToken(body.refresh_token);
+        const { email, uid, scope, clientId, resource, authTime, mfa } = await tokens.consumeRefreshToken(body.refresh_token);
         if (chatgpt.isStaticClientId(clientId) && !client.authenticated) throw Object.assign(new Error('invalid_client'), { oauth: true, detail: 'Client secret required.' });
         assertAdminGrant(scope);
-        const access = await tokens.issueAccessToken({ email, uid, scope, clientId, resource });
-        const refresh_token = await tokens.issueRefreshToken({ email, uid, scope, clientId, resource });
+        // A refresh cannot outlive the admin sign-in behind it
+        // (MCP_ADMIN_SIGNIN_DAYS, default 14 days): the connector then asks
+        // the admin to sign in again.
+        assertAdminSignIn({ email, uid, authTime, mfa });
+        const access = await tokens.issueAccessToken({ email, uid, scope, clientId, resource, authTime, mfa });
+        const refresh_token = await tokens.issueRefreshToken({ email, uid, scope, clientId, resource, authTime, mfa });
         logStep(rid, 'token success (refresh)', { client: clientId });
         return res.json({ access_token: access.token, token_type: 'Bearer', expires_in: access.expiresIn, refresh_token, scope });
       }
@@ -408,6 +483,13 @@ function registerRoutes(app) {
 function assertAdminGrant(scope) {
   if (!String(scope || '').split(/\s+/).includes('admin')) {
     throw Object.assign(new Error('invalid_grant'), { oauth: true, detail: 'This grant was not issued for the admin connector.' });
+  }
+}
+
+function assertAdminSignIn(grant) {
+  const verdict = adminIdentity.assessGrant(grant);
+  if (!verdict.ok) {
+    throw Object.assign(new Error('invalid_grant'), { oauth: true, detail: adminIdentity.MESSAGES[verdict.reason] || 'Please sign in again.' });
   }
 }
 

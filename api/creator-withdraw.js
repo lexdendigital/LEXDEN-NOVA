@@ -12,6 +12,7 @@
 const { requireActiveCreator, getDb, FieldValue, ok, fail, setCors } = require('./creator/shared');
 const { addNonSundayDays } = require('./affiliate/shared');
 const M = require('./core/money');
+const { withdrawalHoldError } = require('./creator/payout-guard');
 
 module.exports = async function handler(req, res) {
   setCors(res);
@@ -52,6 +53,9 @@ module.exports = async function handler(req, res) {
       if (!priv.payoutAccount || !priv.payoutAccount.bankCode || !priv.payoutAccount.accountNumber) {
         throw Object.assign(new Error('Add a payout bank account before requesting a withdrawal.'), { status: 400, code: 'NO_PAYOUT_ACCOUNT' });
       }
+      // #13: no withdrawal for 48 hours after the payout account was changed.
+      const hold = withdrawalHoldError(priv);
+      if (hold) throw hold;
 
       if (priv.lastWithdrawalAt) {
         const lastAt = priv.lastWithdrawalAt.toDate ? priv.lastWithdrawalAt.toDate() : new Date(priv.lastWithdrawalAt);

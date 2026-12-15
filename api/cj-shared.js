@@ -56,20 +56,16 @@ const ALLOWED_ORIGINS = [
 function isAllowedOrigin(origin) {
   if (!origin) return false;
   if (ALLOWED_ORIGINS.includes(origin)) return true;
-  // Render preview/production hostnames for this same service.
-  try {
-    const host = new URL(origin).hostname;
-    return host.endsWith('.onrender.com');
-  } catch {
-    return false;
-  }
+  // This Render service only (not every *.onrender.com app); same rule as
+  // server-security.js.
+  return require('../server-security').isAllowedOrigin(origin, []) && !/localhost|127\.0\.0\.1/.test(origin);
 }
 function corsHeaders(origin) {
   const allow = isAllowedOrigin(origin) ? origin : ALLOWED_ORIGINS[0];
   return {
     'Access-Control-Allow-Origin': allow,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Token',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Token',
     'Vary': 'Origin',
   };
 }
@@ -344,12 +340,18 @@ function verifyCjWebhookSignature(rawBody, signatureHeader) {
 // _shared.js / verify-paystack.js already read publicly). Admin SDK write
 // here is how cj-order.js / cj-webhook.js update stock & sync fields
 // without needing the browser to be the one holding admin auth.
+// The list may span several storage pages (api/core/catalog-store.js).
 async function getProductsDoc() {
-  const snap = await db().collection('catalog').doc('products').get();
-  return snap.exists ? snap.data() : { list: [] };
+  const out = await require('./core/catalog-store').readCatalogDoc(db(), 'products');
+  return out || { list: [] };
 }
 async function saveProductsDoc(list) {
-  await db().collection('catalog').doc('products').set({ list }, { merge: true });
+  await require('./core/catalog-store').writeCatalogList(db(), 'products', list);
+}
+// Read-modify-write in one transaction, so a stock update cannot overwrite a
+// product edit saved at the same moment.
+async function updateProductsList(fn) {
+  return require('./core/catalog-store').mutateCatalogList(db(), 'products', fn);
 }
 
 module.exports = {
@@ -358,6 +360,6 @@ module.exports = {
   writeSyncLog, redact,
   verifyCjWebhookSignature,
   corsHeaders, setCors, isAllowedOrigin,
-  getProductsDoc, saveProductsDoc,
+  getProductsDoc, saveProductsDoc, updateProductsList,
   fetchWithTimeout,
 };

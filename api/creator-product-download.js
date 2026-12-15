@@ -37,7 +37,10 @@ module.exports = async function handler(req, res) {
 
   try {
     const db = getDb();
-    const entitlement = await findActiveEntitlement(db, { uid: decoded.uid, email: decoded.email, productId });
+    // A purchase made by email (guest checkout) only counts for an account whose
+    // email is VERIFIED; otherwise anyone could register an unverified account
+    // with a buyer's address and download what they paid for (NOVA 2.0 #8).
+    const entitlement = await findActiveEntitlement(db, { uid: decoded.uid, email: decoded.email_verified === true ? decoded.email : null, productId });
     const decision = canDownloadAsset(entitlement);
     if (!decision.allowed) {
       // Same generic 403 for NO_ENTITLEMENT and REVOKED so this can't be

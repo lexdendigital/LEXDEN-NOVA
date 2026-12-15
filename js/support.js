@@ -358,13 +358,13 @@ function customSelect(id, value, options, placeholder, onPick, sm){
   cselRegistry[id] = { onPick: onPick||null };
   const sel = norm.find(o=>String(o.value)===String(value));
   return `
-  <input type="hidden" id="${id}" value="${escapeHtml(value==null?'':value)}">
-  <div class="csel ${sm?'csel-sm':''}" id="csel_${id}">
-    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="event.stopPropagation();toggleCustomSelect('${id}')">
+  <input type="hidden" id="${escapeHtml(id)}" value="${escapeHtml(value==null?'':value)}">
+  <div class="csel ${sm?'csel-sm':''}" id="csel_${escapeHtml(id)}">
+    <button type="button" class="csel-btn ${sel?'':'placeholder'}" onclick="event.stopPropagation();toggleCustomSelect(${jsArg(id)})">
       <span>${escapeHtml(sel?sel.label:(placeholder||''))}</span><span class="csel-arrow">▾</span>
     </button>
     <div class="csel-panel">
-      ${norm.map(o=>`<div class="csel-opt ${String(o.value)===String(value)?'active':''}" onclick="pickCustomSelect('${id}','${jsStr(o.value)}',this)">${escapeHtml(o.label)}</div>`).join('')}
+      ${norm.map(o=>`<div class="csel-opt ${String(o.value)===String(value)?'active':''}" onclick="pickCustomSelect(${jsArg(id)},${jsArg(o.value)},this)">${escapeHtml(o.label)}</div>`).join('')}
     </div>
   </div>`;
 }
@@ -380,8 +380,8 @@ function customSelect(id, value, options, placeholder, onPick, sm){
 // is entirely the caller's responsibility, same as before this existed.
 function fileButton(id, label, accept, onchange, statusHtml){
   return `<div class="file-btn">
-    <label class="btn btn-outline btn-sm" for="${id}">${escapeHtml(label)}</label>
-    <input type="file" id="${id}" accept="${escapeHtml(accept||'')}" style="display:none;" onchange="${onchange}">
+    <label class="btn btn-outline btn-sm" for="${escapeHtml(id)}">${escapeHtml(label)}</label>
+    <input type="file" id="${escapeHtml(id)}" accept="${escapeHtml(accept||'')}" style="display:none;" onchange="${onchange}">
     ${statusHtml||''}
   </div>`;
 }
@@ -427,46 +427,32 @@ function pickCustomSelect(id, value, optEl){
 // has enabled notifications — a phone can't push to OTHER phones on its
 // own, so this is the one piece that genuinely needs a server-side
 // component, not just client code.
-async function notifyNewFeedPost(post){
-  if(!window.__fb) return;
-  const { fbDb, doc, setDoc } = window.__fb;
-  try{
-    await setDoc(doc(fbDb, "feedNotify", post.id), {
-      postId: post.id, title: post.title, body: (post.body||'').slice(0,140),
-      coverUrl: post.coverUrl||'', at: new Date().toISOString(),
-    });
-  }catch(e){ console.warn('Notify trigger failed', e); }
-}
-
 // ============================================================
-// CJ DROPSHIPPING — Admin panel (README §33). Everything here talks to
-// the Vercel backend's /api/cj-*.js routes (never to CJ directly — the
-// browser never sees a CJ token, see cj-shared.js). Settings persist the
-// same way NOVA AI Setup / Payments do: into DB.content via
-// pushSettingsToCloud(). Sync Logs read Firestore's cjSyncLogs collection
-// directly with the signed-in admin's own Firebase Auth session — the
-// same read pattern adminLeads()/adminUsers() already use elsewhere in
-// this file — since firestore.rules makes that collection admin-read-only
-// anyway (see the updated firestore.rules).
+// Calls to our own API on the server (shipping quotes at checkout, and the
+// admin console's tools, which add the admin's sign-in).
 // ============================================================
-function cjBackendUrl(){
-  // FIX (mega-fix batch #2): used to read an admin-editable "CJ backend
-  // API base URL" field that defaulted to blank — every CJ call below
-  // failed with "Set the CJ backend API base URL below first" until the
-  // admin manually pasted in the one URL that's always correct anyway.
+function novaServerApiBase(){
   return `${API_BASE}/api`;
 }
-async function cjApiPost(path, body, timeoutMs){
-  const base = cjBackendUrl();
-  if(!base) return {ok:false, error:'Set the CJ backend API base URL below first.'};
+// The signed-in person's Firebase ID token, for calls to our own API. The
+// admin-only endpoints (CJ tools) require it; public ones ignore it.
+async function novaAuthHeaders(){
+  try{
+    const u = window.fbAuth && window.fbAuth.currentUser;
+    if(u) return { Authorization: 'Bearer ' + await u.getIdToken() };
+  }catch(e){}
+  return {};
+}
+async function novaApiPost(path, body, timeoutMs){
+  const base = novaServerApiBase();
   const requestTimeoutMs = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
     ? Math.min(Number(timeoutMs), 90000)
     : 20000;
   try{
     const r = await withTimeout(
-      fetch(base+path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body||{})}),
+      fetch(base+path, {method:'POST', headers:Object.assign({'Content-Type':'application/json'}, await novaAuthHeaders()), body:JSON.stringify(body||{})}),
       requestTimeoutMs,
-      'CJ backend did not respond in time.'
+      'The server did not respond in time.'
     );
     const data = await r.json();
     if(!r.ok){
@@ -475,12 +461,12 @@ async function cjApiPost(path, body, timeoutMs){
         ok:false,
         code:(data && data.code) || (retryable ? 'HTTP_SERVER_ERROR' : 'HTTP_'+r.status),
         retryable,
-        error:(data && data.error) || ('CJ backend returned HTTP '+r.status+'.')
+        error:(data && data.error) || ('The server returned HTTP '+r.status+'.')
       });
     }
     return data;
   }catch(e){
-    const message = e && e.message ? String(e.message) : 'Could not reach the CJ backend.';
+    const message = e && e.message ? String(e.message) : 'Could not reach the server.';
     const timedOut = /timed out|timeout/i.test(message);
     return {
       ok:false,

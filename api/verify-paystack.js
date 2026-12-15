@@ -61,10 +61,12 @@ const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 const { queueEmailBackground } = require('./email-shared');
 const cjOrderHandler = require('./cj-order');
 const { resolveProductSelection } = require('./product-variants');
+const catalogStore = require('./core/catalog-store');
 const { validateProviderNeutralQuote } = require('./fulfillment/quote-validation');
 const { createFulfillmentDispatcher } = require('./fulfillment/order-dispatcher');
 const { getShippingPolicy } = require('./fulfillment/policy');
-const { paystackKeyCandidates } = require('./_paystackMode');
+const { paystackKeyCandidates, getPaymentMode, transactionModeAllowed } = require('./_paystackMode');
+const orderAccess = require('./payments/order-access');
 // LEXDEN NOVA CREATOR (Stages D/E/F): creator-product purchases are a
 // second catalog (products/{id}), checked ONLY after the legacy lookup
 // misses, so the proven legacy checkout path is untouched.
@@ -132,6 +134,39 @@ const catalogCache = new Map(); // docId -> { at, data }
 async function getCatalogDoc(docId, opts = {}) {
   const hit = catalogCache.get(docId);
   if (!opts.fresh && hit && Date.now() - hit.at < CATALOG_TTL_MS) return hit.data;
+  // Trusted read first: catalog/products is admin-only (it holds supplier
+  // costs and paid delivery links), so the public REST read below is only a
+  // fallback for installs whose rules still allow it.
+  const isList = docId === 'products' || docId === 'publicProducts';
+  try {
+    if (isList) {
+      // Product lists may span several storage pages (api/core/catalog-store.js).
+      const out = await catalogStore.readCatalogDoc(getDb(), docId);
+      if (out) {
+        catalogCache.set(docId, { at: Date.now(), data: out });
+        return out;
+      }
+    } else {
+      const snap = await getDb().collection('catalog').doc(docId).get();
+      if (snap.exists) {
+        const out = snap.data() || {};
+        catalogCache.set(docId, { at: Date.now(), data: out });
+        return out;
+      }
+    }
+  } catch (e) {
+    console.warn('catalog admin read failed, trying public read:', e.message);
+  }
+  if (isList) {
+    try {
+      const out = await catalogStore.readCatalogDocRest(FIRESTORE_PROJECT, docId, fetch, 5000);
+      if (!out) return hit ? hit.data : null;
+      catalogCache.set(docId, { at: Date.now(), data: out });
+      return out;
+    } catch {
+      return hit ? hit.data : null;
+    }
+  }
   const url = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT}/databases/(default)/documents/catalog/${docId}`;
   try {
     const ctl = new AbortController();
@@ -167,6 +202,33 @@ async function getExpectedAmount(productId, currency, variantId, opts = {}) {
   if (product.free && !Array.isArray(product.variants)) return { price: 0, variant: null, variantId: null, variantName: null, product };
   const selection = resolveProductSelection(product, variantId, currency, settingsDoc);
   return selection ? { ...selection, product } : null;
+}
+
+// ---- Paid digital delivery ----
+// The download/access link of a paid digital product lives only in the
+// private catalogue (shopper pages get js/public-view.js's copy, which never
+// carries it). It is handed out here, only after Paystack has confirmed the
+// payment for this reference. Physical, secure-access (one-time link) and
+// creator products have their own delivery paths and get nothing here.
+async function digitalDeliveryUrl(productId, variantId) {
+  if (!productId) return null;
+  try {
+    const doc = await getCatalogDoc('products');
+    const list = doc && Array.isArray(doc.list) ? doc.list : [];
+    const p = list.find((x) => x && String(x.id) === String(productId));
+    if (!p || String(p.productType || '').toUpperCase() === 'PHYSICAL' || p.secureDelivery) return null;
+    const v = variantId && Array.isArray(p.variants) ? p.variants.find((x) => x && String(x.id) === String(variantId)) : null;
+    const url = (v && (v.deliveryLink || v.fileUrl)) || p.deliveryLink || p.fileUrl || '';
+    return /^https?:\/\//i.test(String(url)) ? String(url) : null;
+  } catch (e) {
+    console.error('digital delivery lookup failed:', e.message);
+    return null;
+  }
+}
+async function withDelivery(body, productId, variantId) {
+  const url = await digitalDeliveryUrl(productId, variantId);
+  if (url) body.deliveryUrl = url;
+  return body;
 }
 
 // ---- CREATOR PRODUCTS (Stages D/E/F) ----
@@ -236,12 +298,20 @@ async function getAffiliateProductInfo(productId, variantId) {
 // Fire-and-forget, called only after the order is already written — an
 // affiliate-attribution failure must never affect the payment response,
 // exactly like the email/CJ background calls below it.
-async function attributeAffiliateCommission(db, { reference, buyerUid, productId, variantId, productName, amountMajor, currency, affiliateRef, affiliateRefSource }) {
-  if (!affiliateRef || !buyerUid || affiliateRef === buyerUid) return; // no ref, or self-referral blocked
+// buyerUid must be the buyer's VERIFIED sign-in (never a uid from the request
+// body), otherwise an affiliate could invent a "buyer" for every purchase of
+// their own and collect commission on it.
+async function attributeAffiliateCommission(db, { reference, buyerUid, buyerEmail = null, productId, variantId, productName, amountMajor, currency, affiliateRef, affiliateRefSource }) {
+  if (typeof affiliateRef !== 'string' || !/^[A-Za-z0-9_-]{6,128}$/.test(affiliateRef)) return;
+  if (!buyerUid || affiliateRef === buyerUid) return; // no verified buyer, or self-referral blocked
+  if (affiliateRefSource !== 'product' && affiliateRefSource !== 'general') return;
   if (!amountMajor || amountMajor <= 0) return; // free products earn nothing
 
   const affSnap = await db.collection('affiliates').doc(affiliateRef).get();
   if (!affSnap.exists || affSnap.data().status !== 'active') return;
+  // Self-referral through a second account with the same email is blocked too.
+  const affEmail = String(affSnap.data().email || '').trim().toLowerCase();
+  if (buyerEmail && affEmail && affEmail === String(buyerEmail).trim().toLowerCase()) return;
 
   // General-link commissions only ever pay out ONCE per buyer (first
   // product bought after tapping the general store link) — authoritative
@@ -416,7 +486,7 @@ module.exports = async function handler(req, res) {
   // so this is safe to leave open.
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   if (req.method !== 'POST') {
@@ -479,6 +549,10 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ ok: false, error: 'Server could not connect to the database.' });
   }
   const existingP = db.collection('orders').doc(reference).get().catch((e) => { console.error('Firestore existing-order check failed:', e.message); return null; });
+  // The buyer's own Firebase sign-in, when the shop sent one. Only a VERIFIED
+  // account counts for affiliate credit and for repeating a download link;
+  // a uid typed into the request body proves nothing.
+  const callerP = orderAccess.optionalCaller(req, () => require('firebase-admin/auth').getAuth());
 
   const keys = await keysP;
   if (!keys.length) {
@@ -548,6 +622,15 @@ module.exports = async function handler(req, res) {
         createFulfillmentDispatcher().enqueueAndDispatch(db, reference)
           .catch(e => console.error('provider-neutral supplier dispatch retry failed:', e.message));
       }
+      // The payment is confirmed either way, but the paid download link is
+      // only repeated to the buyer (see api/payments/order-access.js).
+      if (o.status === 'paid' && !o.creatorProductId) {
+        const caller = await callerP;
+        if (orderAccess.canReceiveDelivery({ order: o, decoded: caller, bodyEmail: email })) {
+          return res.status(200).json(await withDelivery({ ok: true }, o.productId, o.variantId));
+        }
+        return res.status(200).json({ ok: true, deliveryInOrderHistory: true });
+      }
       return res.status(200).json({ ok: true });
     }
   } catch (e) {
@@ -572,9 +655,20 @@ module.exports = async function handler(req, res) {
     });
   }
 
+  // A test-mode payment (Paystack's public test cards) is never turned into a
+  // real order while the shop is live. See transactionModeAllowed().
+  const shopMode = await getPaymentMode().catch(() => null);
+  if (!transactionModeAllowed(paystackData.domain, shopMode)) {
+    console.warn(`verify-paystack: refused a ${paystackData.domain || 'unknown'}-mode transaction while the shop is in ${shopMode || 'unset'} mode (ref ${String(reference).slice(0, 40)}).`);
+    return res.status(200).json({ ok: false, code: 'TEST_PAYMENT_REFUSED', error: 'This payment was made in test mode and cannot complete a real order.' });
+  }
+
+  // Only the currencies the shop charges in. A payment in anything else is
+  // not priced here; it is refused (and logged) instead of guessed.
   const paidCurrency = paystackData.currency;
   if (!PAYSTACK_CHARGEABLE_CURRENCIES.includes(paidCurrency)) {
-    console.warn(`Verified payment in unexpected currency: ${paidCurrency}`);
+    console.error(`verify-paystack: payment in an unsupported currency (${String(paidCurrency).slice(0, 8)}) for ref ${String(reference).slice(0, 40)} — needs a manual check in Paystack.`);
+    return res.status(200).json({ ok: false, code: 'UNSUPPORTED_CURRENCY', error: 'This payment was made in a currency the shop does not accept. Please contact support with your payment reference.' });
   }
 
   const amountMajor = paystackData.amount / 100;
@@ -855,7 +949,8 @@ module.exports = async function handler(req, res) {
     });
   } catch (e) {
     if (e && (e.code === 6 || /ALREADY_EXISTS/i.test(String(e.message)))) {
-      return res.status(200).json({ ok: true }); // the other request is finishing this order
+      // the other request is finishing this order; Paystack confirmed this payment above
+      return res.status(200).json(selection && selection.creator ? { ok: true } : await withDelivery({ ok: true }, productId, selection && selection.variantId));
     }
     console.error('Firestore order write failed:', e.message);
     return res.status(500).json({ ok: false, error: 'Payment verified but the order could not be saved — contact support with this reference.' });
@@ -950,8 +1045,13 @@ module.exports = async function handler(req, res) {
   // ---- AFFILIATE PROGRAM: attribute commission, same fire-and-forget
   // pattern as the CJ order + emails above — never delays or risks the
   // already-successful payment response.
+  const caller = await callerP;
+  const verifiedBuyerUid = caller && caller.uid ? caller.uid : null;
+  if (uid && uid !== verifiedBuyerUid) console.warn('verify-paystack: request uid is not the signed-in account; no affiliate credit for this order.');
   attributeAffiliateCommission(db, {
-    reference, buyerUid: uid, productId, variantId: selection.variantId, productName: orderProductName,
+    reference, buyerUid: verifiedBuyerUid,
+    buyerEmail: caller && caller.email_verified === true ? caller.email : null,
+    productId, variantId: selection.variantId, productName: orderProductName,
     amountMajor: merchandiseAmountMajor,
     currency: paidCurrency, affiliateRef, affiliateRefSource,
   }).catch(e => console.error('affiliate commission attribution failed:', e.message));
@@ -967,7 +1067,7 @@ module.exports = async function handler(req, res) {
     }).catch(e => console.error('creator earning attribution failed:', e.message));
   }
 
-  return res.status(200).json({ ok: true });
+  return res.status(200).json(selection && selection.creator ? { ok: true } : await withDelivery({ ok: true }, productId, selection && selection.variantId));
 };
 
 // Calls cj-order.js's own handler directly, in-process, with a minimal
@@ -993,3 +1093,6 @@ async function createCjOrderInBackground(reference) {
   };
   await cjOrderHandler(fakeReq, fakeRes);
 }
+
+// For tests only.
+module.exports._internals = { attributeAffiliateCommission };

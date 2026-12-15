@@ -12,8 +12,10 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0">
 <meta name="theme-color" content="#0a0e27">
 <title>LEXDEN NOVA Admin</title>
-<meta name="description" content="LEXDEN NOVA administration portal.">
+<meta name="description" content="LEXDEN NOVA">
 <meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'self'; form-action 'self'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1' y1='0' y2='1'%3E%3Cstop offset='0' stop-color='%2300d9ff'/%3E%3Cstop offset='1' stop-color='%23ff006e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='24' fill='%230a0e27'/%3E%3Ctext x='50' y='66' font-size='54' font-family='Arial' font-weight='900' fill='url(%23g)' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="../manifest.json">
 <link rel="apple-touch-icon" href="../icon-192.png">
@@ -37,11 +39,16 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 <script type="module" src="../js/firebase.js"></script>
 
 <script src="../js/data.js"></script>
+<script src="../js/seasonal.js"></script>
+<script src="../js/public-view.js"></script>
+<script src="../js/catalog-shards.js"></script>
 <script src="../js/state.js"></script>
 <script src="../js/core.js"></script>
 <script src="../js/support.js"></script>
 <script src="../js/password-visibility.js"></script>
-<script src="admin.js"></script>
+<!-- Sign-in box only. The admin console itself is downloaded from the
+     server after a verified admin sign-in (see admin/gate.js). -->
+<script src="gate.js"></script>
 <script src="../js/update.js"></script>
 <script src="main.js"></script>
 </body>

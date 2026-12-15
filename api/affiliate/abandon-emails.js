@@ -6,11 +6,49 @@
 // the purchase/account so completed actions suppress stale reminders.
 
 const { getDb } = require('./shared');
+const { readCatalogList } = require('../core/catalog-store');
 const { queueEmailBackground } = require('../email-shared');
 const { getAuth } = require('firebase-admin/auth');
 
 const HOUR = 60 * 60 * 1000;
 const BATCH_LIMIT = 150;
+// Security fix (NOVA 2.0, audit finding #7): productViewEvents can be written by
+// anyone, so nothing in an event is trusted except the productId (looked up in
+// the catalogue) and the recipient. Names and links are rebuilt here from the
+// catalogue and a fixed site address, and each address gets at most one
+// lifecycle email per day.
+const SITE = (process.env.PUBLIC_SITE_URL || 'https://lexdendigital.github.io/LEXDEN-NOVA/').replace(/\/?$/, '/');
+const ONE_PER_ADDRESS_MS = 24 * HOUR;
+const crypto = require('crypto');
+
+function firstName(v){
+  const w = String(v || '').trim().split(/\s+/)[0] || '';
+  return /^[\p{L}' -]{1,30}$/u.test(w) ? w : undefined;
+}
+function productLink(id){ return SITE + 'index.html#product/' + encodeURIComponent(String(id)); }
+async function loadCatalog(db){
+  for (const id of ['publicProducts', 'products']) {
+    try {
+      const list = await readCatalogList(db, id);
+      if (list.length) {
+        const map = new Map();
+        for (const p of list) if (p && p.id != null && String(p.status || '').toLowerCase() !== 'draft') map.set(String(p.id), p);
+        return map;
+      }
+    } catch (_) { /* try the next document */ }
+  }
+  return new Map();
+}
+function addressKey(email){ return crypto.createHash('sha256').update(String(email).toLowerCase()).digest('hex').slice(0, 40); }
+async function recentlyEmailed(db, email, now){
+  try {
+    const snap = await db.collection('lifecycleEmailLog').doc(addressKey(email)).get();
+    return snap.exists && now - toMs((snap.data() || {}).lastSentAt) < ONE_PER_ADDRESS_MS;
+  } catch (_) { return false; }
+}
+async function noteEmailed(db, email, now){
+  try { await db.collection('lifecycleEmailLog').doc(addressKey(email)).set({ lastSentAt: new Date(now) }, { merge: true }); } catch (_) {}
+}
 
 function toMs(v){
   if(!v) return 0;
@@ -59,12 +97,16 @@ module.exports = async (req, res) => {
 
   const now = Date.now();
   let sent=0, skipped=0, waiting=0, errors=0;
+  const catalog = await loadCatalog(db);
 
   for(const doc of snap.docs){
     const v=doc.data()||{};
     const type=v.eventType || 'product_view';
     try{
-      if(!v.email){ await doc.ref.update({emailed:true,skipReason:'missing_email'}); skipped++; continue; }
+      if(!v.email || !/^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[a-z]{2,}$/i.test(String(v.email))){ await doc.ref.update({emailed:true,skipReason:'missing_email'}); skipped++; continue; }
+      const product = v.productId != null ? catalog.get(String(v.productId)) : null;
+      if(type !== 'signup_started' && !product){ await doc.ref.update({emailed:true,skipReason:'unknown_product'}); skipped++; continue; }
+      if(await recentlyEmailed(db, v.email, now)){ waiting++; continue; }
 
       if(type === 'checkout_started'){
         const stage=Number(v.stage||0);
@@ -76,16 +118,15 @@ module.exports = async (req, res) => {
         }
         queueEmailBackground({
           templateKey: stage===0 ? 'checkout_recovery_1' : 'checkout_recovery_2',
-          to:{email:v.email,name:v.name||undefined},
+          to:{email:v.email,name:firstName(v.name)},
           params:{
-            FIRSTNAME:(v.name||'').split(' ')[0]||undefined,
-            product_name:v.productName||'your selected item',
-            product_url:v.productUrl||'https://lexdendigital.github.io/LEXDEN-NOVA/index.html#products',
-            checkout_url:v.checkoutUrl||v.productUrl||'https://lexdendigital.github.io/LEXDEN-NOVA/index.html#products',
-            variant:v.variant||undefined,
-            amount:v.amount||undefined,
+            FIRSTNAME:firstName(v.name),
+            product_name:String(product.name||'your selected item').slice(0,120),
+            product_url:productLink(product.id),
+            checkout_url:productLink(product.id),
           }
         });
+        await noteEmailed(db, v.email, now);
         if(stage===0) await doc.ref.update({stage:1,ts:new Date(),emailed:false,lastEmail:'checkout_recovery_1'});
         else await doc.ref.update({stage:2,emailed:true,lastEmail:'checkout_recovery_2'});
         sent++; continue;
@@ -99,12 +140,13 @@ module.exports = async (req, res) => {
         }
         queueEmailBackground({
           templateKey:'signup_recovery',
-          to:{email:v.email,name:v.name||undefined},
+          to:{email:v.email,name:firstName(v.name)},
           params:{
-            FIRSTNAME:(v.name||'').split(' ')[0]||undefined,
-            signup_url:v.signupUrl||'https://lexdendigital.github.io/LEXDEN-NOVA/index.html#signup'
+            FIRSTNAME:firstName(v.name),
+            signup_url:SITE + 'index.html#signup'
           }
         });
+        await noteEmailed(db, v.email, now);
         await doc.ref.update({emailed:true,lastEmail:'signup_recovery'});
         sent++; continue;
       }
@@ -118,12 +160,13 @@ module.exports = async (req, res) => {
       }
       queueEmailBackground({
         templateKey:'abandoned_product',
-        to:{email:v.email,name:v.name||undefined},
+        to:{email:v.email,name:firstName(v.name)},
         params:{
-          product_name:v.productName||'that product',
-          product_url:v.productUrl||'https://lexdendigital.github.io/LEXDEN-NOVA/index.html'
+          product_name:String(product.name||'that product').slice(0,120),
+          product_url:productLink(product.id)
         }
       });
+      await noteEmailed(db, v.email, now);
       await doc.ref.update({emailed:true,lastEmail:'abandoned_product'});
       sent++;
     }catch(e){

@@ -8,16 +8,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   PAGES_BASE, APP_NAME, fetchLiveProducts, getEligibleProducts,
-  effectivePrice, productImage, plainText, firstParagraph,
+  effectivePrice, productImage, plainText, firstParagraph, fetchNgnRate,
 } = require('./generate-product-share-pages');
+const kit = require('./lib/page-kit');
 
 const ROOT = path.resolve(__dirname, '..');
 
-function buildCatalog(products) {
+function buildCatalog(products, rate) {
   const items = getEligibleProducts(products).map(function (entry) {
     const p = entry.product;
     const price = effectivePrice(p);
-    return {
+    const ngn = price === null ? null : kit.toNgn(price, rate);
+    const item = {
       id: entry.routeId,
       name: plainText(p.name),
       description: firstParagraph(p.metaDescription || p.description, 300),
@@ -30,6 +32,10 @@ function buildCatalog(products) {
       url: PAGES_BASE + '/product/' + entry.routeId + '/',
       image: productImage(p) || null,
     };
+    // The naira amount checkout charges today (Math.round(usd * live rate)).
+    if (ngn !== null) item.priceNGN = ngn;
+    if (p.seasonActive === true && p.seasonal && p.seasonal.endsAt) item.seasonalPriceUntil = String(p.seasonal.endsAt);
+    return item;
   }).sort(function (a, b) { return a.id.localeCompare(b.id, 'en', { numeric: true }); });
   return { name: APP_NAME, site: PAGES_BASE + '/', productCount: items.length, products: items };
 }
@@ -38,11 +44,20 @@ function buildLlmsTxt(catalog) {
   const lines = [
     '# ' + APP_NAME,
     '',
-    '> A marketplace for digital products, courses, services and selected physical products, with an affiliate programme.',
+    '> A Nigerian marketplace for digital products, courses, services and selected physical products, with an affiliate programme.',
+    '',
+    '## Key facts',
+    '- Prices are shown and charged in Nigerian naira (NGN).',
+    '- Payment: card, bank transfer or USSD, processed by Paystack.',
+    '- Physical products: the delivery fee is charged separately and shown at checkout before payment; each product page states its delivery estimate.',
+    '- Digital products and courses are delivered online after payment is confirmed.',
+    '- Returns: see ' + PAGES_BASE + '/legal/refunds.html (each product page states its return window).',
     '',
     '## Key pages',
     '- [Home](' + PAGES_BASE + '/index.html)',
     '- [All products](' + PAGES_BASE + '/product/)',
+    '- [Collections](' + PAGES_BASE + '/collections/)',
+    '- [Gift ideas](' + PAGES_BASE + '/gifts/)',
     '- [Feed](' + PAGES_BASE + '/feed/)',
     '- [Affiliate programme](' + PAGES_BASE + '/affiliate-program/)',
     '- [Machine-readable catalogue (JSON)](' + PAGES_BASE + '/catalog.json)',
@@ -52,7 +67,8 @@ function buildLlmsTxt(catalog) {
     '## Products',
   ];
   catalog.products.forEach(function (p) {
-    const price = p.price === null ? '' : ' (USD ' + p.price.toFixed(2) + ')';
+    const price = p.priceNGN ? ' (₦' + p.priceNGN.toLocaleString('en-NG') + (p.seasonalPriceUntil ? ', seasonal price until ' + p.seasonalPriceUntil.slice(0, 10) : '') + ')'
+      : p.price === null ? '' : ' (USD ' + p.price.toFixed(2) + ')';
     lines.push('- [' + p.name + '](' + p.url + ')' + price + (p.description ? ': ' + p.description : ''));
   });
   return lines.join('\n') + '\n';
@@ -67,7 +83,8 @@ async function writeIfChanged(file, text) {
 }
 
 async function main() {
-  const catalog = buildCatalog(await fetchLiveProducts());
+  const [products, rate] = await Promise.all([fetchLiveProducts(), fetchNgnRate()]);
+  const catalog = buildCatalog(products, rate);
   if (!catalog.products.length) throw new Error('Catalogue is empty; refusing to overwrite catalog.json.');
   const a = await writeIfChanged(path.join(ROOT, 'catalog.json'), JSON.stringify(catalog, null, 2) + '\n');
   const b = await writeIfChanged(path.join(ROOT, 'llms.txt'), buildLlmsTxt(catalog));

@@ -134,11 +134,27 @@ const ENDPOINTS = [
   'product',
   'admin-payment-mode',
   'secure-access',
+  'order-delivery',
 ];
 
+// Admin-only over HTTP (supplier account, real supplier orders, supplier
+// costs). See api/admin/http-gate.js. In-process callers are unaffected.
+const httpGate = require('./api/admin/http-gate');
 for (const name of ENDPOINTS) {
-  app.all(`/api/${name}`, safeHandler(require(`./api/${name}`)));
+  let handler = require(`./api/${name}`);
+  if (httpGate.ADMIN_ONLY_ENDPOINTS.includes(name)) handler = httpGate.adminOnly(handler);
+  else if (httpGate.AUTOMATION_ENDPOINTS.includes(name)) handler = httpGate.adminOrAutomation(handler);
+  app.all(`/api/${name}`, safeHandler(handler));
 }
+
+// ---- Admin console ----
+// The admin console program is not a public file any more. It is handed out
+// here, only to the verified admin (see api/admin-console.js and
+// api/admin/guard.js). /admin/ on the storefront is just a sign-in box.
+const adminConsole = require('./api/admin-console');
+app.all('/api/admin-session', safeHandler(adminConsole.sessionHandler));
+app.all('/api/admin-console', safeHandler(adminConsole.consoleHandler));
+app.all('/api/admin-mfa-setup', safeHandler(adminConsole.mfaSetupHandler));
 
 // ---- Live sitemap + robots (real catalog only; see api/sitemap.js) ----
 const catalogHandler = require('./api/catalog');
@@ -294,6 +310,14 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`LEXDEN NOVA API listening on port ${PORT}`);
 });
+
+// Shopper-safe catalogue: republish catalog/publicProducts whenever the full
+// (admin-only) catalog/products changes. See api/core/public-catalog.js.
+if (process.env.NODE_ENV !== 'test' && process.env.PUBLIC_CATALOG_SYNC !== 'off') {
+  const { startPublicCatalogSync } = require('./api/core/public-catalog');
+  const { getDb: getAdminDb } = require('./api/creator/shared');
+  startPublicCatalogSync(getAdminDb);
+}
 
 // Stage I — optional built-in scheduler. Off unless CREATOR_CRON_IN_PROCESS=true.
 // Render's free web service sleeps when idle, so for dependable schedules ALSO

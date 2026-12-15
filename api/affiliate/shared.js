@@ -72,21 +72,18 @@ async function requireAffiliateAuth(req) {
   }
 }
 
-// Admin check: your app already has exactly ONE admin account
-// (ruthanselem2@gmail.com — same address hardcoded in index.html's
-// ADMIN_EMAIL constant and firestore.rules' isAdmin()). This just checks
-// the signed-in caller's email against that same address — nothing to
-// configure. ADMIN_EMAILS is an optional comma-separated override only
-// if you ever add a second admin; you can ignore it entirely otherwise.
+// Admin check. The admin list lives on the server only (ADMIN_EMAILS on
+// Render, defaulting to the one admin address that firestore.rules names);
+// see api/admin/guard.js. Every admin API also requires the email to be
+// VERIFIED, the same rule firestore.rules applies to every admin read/write.
+const adminGuard = require('../admin/guard');
 function isAdminEmail(email) {
-  const list = (process.env.ADMIN_EMAILS || 'ruthanselem2@gmail.com')
-    .split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
-  return !!email && list.includes(String(email).toLowerCase());
+  return adminGuard.isAdminEmail(email);
 }
 
 async function requireAdminAuth(req) {
   const decoded = await requireAffiliateAuth(req);
-  if (!isAdminEmail(decoded.email)) {
+  if (!adminGuard.isVerifiedAdminToken(decoded)) {
     const e = new Error('Not authorized.');
     e.status = 403;
     throw e;

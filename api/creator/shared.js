@@ -25,7 +25,8 @@ async function requireAdminAuth(req) {
     return { uid: trusted.uid, email: trusted.email };
   }
   const decoded = await requireAuth(req);
-  if (!isAdminEmail(decoded.email)) {
+  // Listed AND verified email (api/admin/guard.js), as firestore.rules requires.
+  if (!require('../admin/guard').isVerifiedAdminToken(decoded)) {
     const e = new Error('Not authorized.');
     e.status = 403;
     throw e;

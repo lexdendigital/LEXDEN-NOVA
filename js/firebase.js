@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {
-  getFirestore, doc, getDoc, setDoc, collection, getDocs, deleteDoc, query, where, orderBy, updateDoc, increment, limit
+  getFirestore, doc, getDoc, setDoc, collection, getDocs, deleteDoc, query, where, orderBy, updateDoc, increment, limit, writeBatch
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
@@ -24,12 +24,9 @@ const firebaseConfig = {
   measurementId: "G-CH8YGCZXMT"
 };
 
-// Must exactly match the email hardcoded in firestore.rules' isAdmin()
-// check. Now that shoppers can ALSO create email/password accounts (Sign
-// Up screen), "has a password-provider account" is no longer enough to
-// mean "is the admin" — only this specific email is.
-const ADMIN_EMAIL = "ruthanselem2@gmail.com";
-window.__ADMIN_EMAIL = ADMIN_EMAIL;
+// No admin email (or any other admin detail) lives in public code any more.
+// The server decides who the admin is (api/admin/guard.js) and marks that
+// account with the `nova_admin` token claim; see isAdminUser() below.
 // Flips to true the moment Firebase's onAuthStateChanged fires for the
 // first time (see the listener below) — screenProfile() uses this to
 // avoid showing "Guest Explorer" before we actually know if someone's
@@ -70,29 +67,14 @@ const CLOUDINARY_CLOUD_NAME = "z4nut80g";
 const CLOUDINARY_UPLOAD_PRESET = "lexden-nova";
 // Mirrored onto window because this file's other script block (the classic,
 // non-module <script> below) cannot see plain module-scoped consts — same
-// reason ADMIN_EMAIL above is mirrored. Skipping this step is what caused
-// the admin Unlock button to silently fail (see ADMIN_LOCAL_PASSWORD below).
+// reason fbAuth is mirrored onto window further down.
 window.__CLOUDINARY_CLOUD_NAME = CLOUDINARY_CLOUD_NAME;
 window.__CLOUDINARY_UPLOAD_PRESET = CLOUDINARY_UPLOAD_PRESET;
 
-// ---- Admin gate: real Firebase Authentication, no client-side secret ----
-// SECURITY FIX: this used to be a hardcoded local password
-// (ADMIN_LOCAL_PASSWORD) checked entirely in the browser — anyone who
-// opened dev tools could read it straight out of this file. That's gone.
-// The ONLY gate now is a real signInWithEmailAndPassword() call, and the
-// ONLY thing that actually enforces admin access is firestore.rules'
-// isAdmin() check on the signed-in user's email server-side — this
-// client-side check is just a UX convenience so the wrong account gets a
-// clear message instead of a confusing permission-denied deeper in.
-// ADMIN_EMAIL itself isn't secret (it's just which account is the admin
-// account — same as any "sign in with this email" flow) so it's fine to
-// keep it visible here for that message.
-// SPEED FIX ("signing in forever"): signInWithEmailAndPassword has no
-// built-in timeout, so a stalled connection used to hang the button
-// indefinitely with no way out but a refresh. withTimeout() (defined
-// further down this file, hoisted like any function declaration — see its
-// own comment for where it was first introduced) guarantees this always
-// settles either way within 8 seconds.
+// ---- Admin sign-in ----
+// The admin page (admin/index.html + admin/gate.js) signs in with Firebase,
+// then the server checks the account and only then sends the admin console.
+// Firestore rules and the server's admin checks are what protect the data.
 
 const fbApp = initializeApp(firebaseConfig);
 const fbDb = getFirestore(fbApp);
@@ -196,7 +178,7 @@ fcmIsSupported().then(supported=>{
 // on "Loading…" forever. A window property IS visible as a bare identifier.
 window.fbAuth = fbAuth;
 window.__fb = {
-  fbDb, fbAuth, doc, getDoc, setDoc, collection, getDocs, deleteDoc, query, where, orderBy, updateDoc, increment, limit,
+  fbDb, fbAuth, doc, getDoc, setDoc, collection, getDocs, deleteDoc, query, where, orderBy, updateDoc, increment, limit, writeBatch,
   signInWithEmailAndPassword, signOut,
 };
 // Used by the shopper Profile screen's "confirm your password" step
@@ -391,8 +373,12 @@ async function sendNovaEmail(templateKey, to, params){
   const base = novaApiBase();
   if(!base) { console.warn('sendNovaEmail skipped — no payment verify endpoint configured yet (Admin → Payments)'); return false; }
   try{
+    const headers = {'Content-Type':'application/json'};
+    // welcome / security emails only go to the signed-in user's own address,
+    // so the server needs to know who is asking.
+    try{ if(fbAuth.currentUser) headers.Authorization = 'Bearer ' + await fbAuth.currentUser.getIdToken(); }catch(_){}
     const r = await fetchWithTimeout(base+'/api/send-email', {
-      method:'POST', headers:{'Content-Type':'application/json'},
+      method:'POST', headers,
       body: JSON.stringify({ templateKey, to, params })
     }, 10000);
     return r.ok;
@@ -535,15 +521,36 @@ window.__emailSignUp = async function(email, password, displayName){
   return result.user;
 };
 
-function isAdminUser(user){
-  // The admin account is the one specific email/password account matching
-  // ADMIN_EMAIL (== firestore.rules' isAdmin()). Shoppers can now also
-  // sign up with email/password, so checking the provider alone is no
-  // longer enough — it must be THIS email, case-insensitively.
-  return !!user && !user.isAnonymous
-    && user.providerData.some(p => p.providerId === 'password')
-    && (user.email||'').toLowerCase() === ADMIN_EMAIL.toLowerCase();
+// Whether a signed-in account is the admin. Read from the `nova_admin` claim
+// the server puts on the admin's account (POST /api/admin-session), from the
+// token Firebase already holds, so no network call and no admin email here.
+// This only steers the screens; the server and Firestore rules check again.
+async function isAdminUser(user){
+  if(!user || user.isAnonymous) return false;
+  if(!user.providerData.some(p => p.providerId === 'password')) return false;
+  try{
+    const res = await user.getIdTokenResult();
+    return !!(res && res.claims && res.claims.nova_admin === true);
+  }catch(e){ return false; }
 }
+
+function applyAdminSession(user){
+  window.__fbUid = null;
+  window.__fbAdminEmail = user.email;
+  window.__fbShopper = null;
+  // A valid admin session persisted by Firebase opens straight into the
+  // console (the server still checks it before sending the console).
+  if(!appState.adminAuthed){
+    appState.adminAuthed = true;
+    window.__adminCloudAuthed = true;
+    if(appState.route === '#admin') renderAdmin();
+  }
+}
+// Called by admin/gate.js once the server has accepted a fresh admin sign-in.
+window.__novaApplyAdminSession = function(user){
+  applyAdminSession(user);
+  window.__novaCloudSync && window.__novaCloudSync();
+};
 
 // AUTH SESSION LOCKDOWN:
 // Earlier versions automatically created an anonymous Firebase identity when
@@ -553,7 +560,7 @@ function isAdminUser(user){
 // became currentUser. NOVA does not require anonymous Auth for guest browsing,
 // so automatic guest authentication is removed completely. A null Auth state
 // now stays null until the shopper explicitly signs in.
-onAuthStateChanged(fbAuth, user => {
+onAuthStateChanged(fbAuth, async user => {
   // Never carry one account's creator status / payment-mode cache to the next.
   if(!window.__lastAuthUid || window.__lastAuthUid !== (user && user.uid)){ window.__creatorAppCache = null; window.__creatorAppError = null; window.__creatorAppFetching = false; window.__paymentModeCache = null; window.__paymentModeError = null; window.__lastAuthUid = user ? user.uid : null; try{ window.__resetCreatorWorkspace && window.__resetCreatorWorkspace(); }catch(e){} }
   // DIAGNOSTIC (temporary — helps pin down the "sign-in disappears after a
@@ -574,31 +581,22 @@ onAuthStateChanged(fbAuth, user => {
   // saw their whole profile disappear before this listener caught up.
   // screenProfile() checks this flag and shows a neutral loading state
   // instead, on every load, until the real answer is in.
+  // (Set only after the admin check below, so the admin page never flashes
+  // the sign-in box for an admin whose session is already valid.)
+  const adminUser = user ? await isAdminUser(user) : false;
   window.__fbAuthResolved = true;
-  if(user && isAdminUser(user)){
+  if(user && adminUser){
+    applyAdminSession(user);
+  } else if(user && !user.isAnonymous && window.__PAGE === 'admin'){
+    // Any other account on the admin page (a shopper, or the admin before
+    // the server has confirmed this sign-in): no shopper side effects here.
+    // The sign-in gate (admin/gate.js) decides what happens next.
     window.__fbUid = null;
-    window.__fbAdminEmail = user.email;
+    window.__fbAdminEmail = null;
     window.__fbShopper = null;
-    // SPEED FIX (admin "signing in forever" on slow connections): Firebase
-    // Auth persists a valid session across reloads on its own (that's the
-    // whole point of persistence) — but appState.adminAuthed used to be a
-    // plain in-memory flag that reset to false on every page load no
-    // matter what, so the admin was forced to re-type email+password and
-    // make a brand-new live network round trip through tryAdminLogin()
-    // EVERY single time they opened or refreshed #admin, even seconds
-    // after a successful login. On a slow/throttled connection that fresh
-    // round trip is exactly what was timing out ("Sign-in is taking too
-    // long"), even though Firebase had already silently confirmed — with
-    // no network call needed at all — that this browser IS the admin.
-    // Trusting that here means the dashboard now opens instantly whenever
-    // a valid session already exists, and the password form only appears
-    // for a genuinely fresh sign-in (first time ever, after Exit Admin, or
-    // if Android evicted the session's local storage).
-    if(!appState.adminAuthed){
-      appState.adminAuthed = true;
-      window.__adminCloudAuthed = true;
-      if(appState.route === '#admin') renderAdmin();
-    }
+    if(appState.adminAuthed){ appState.adminAuthed = false; window.__adminCloudAuthed = false; }
+    if(window.__adminConsoleLoaded){ location.reload(); return; }
+    window.__adminGate && window.__adminGate.onAuth && window.__adminGate.onAuth(user);
   } else if(user && !user.isAnonymous){
     // A shopper signed in — either with Google or with email/password
     // via the Sign Up / Login screens.
@@ -683,6 +681,9 @@ onAuthStateChanged(fbAuth, user => {
       window.__novaLog('Legacy anonymous Auth session ignored; guest mode retained.');
     }
     if(appState.adminAuthed){ appState.adminAuthed = false; window.__adminCloudAuthed = false; }
+    // Signed out (in this tab or another): drop a loaded admin console from memory.
+    if(window.__PAGE === 'admin' && window.__adminConsoleLoaded){ location.reload(); return; }
+    if(window.__PAGE === 'admin' && appState.route === '#admin' && typeof renderAdmin === 'function') renderAdmin();
   }
   // Once we know who we are, pull the shared data and refresh the screen
   window.__novaCloudSync && window.__novaCloudSync();

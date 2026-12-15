@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { resolveProductSelection } = require('../product-variants');
+const { readCatalogList } = require('../core/catalog-store');
 const { getCommercePricingPolicy, rateForCurrency, calculateShippingCharge, selectShippingServices } = require('../commerce-pricing');
 const { resolveRegisteredSupplier, resolveSupplierMapping } = require('./product-mapping');
 const { getShippingPolicy, conservativeDeliveryBounds, evaluateShippingPolicy } = require('./policy');
@@ -150,13 +151,11 @@ function createShippingQuoteService(options = {}) {
     if (!['NGN', 'USD'].includes(currency)) return { ok: false, code: 'UNSUPPORTED_CURRENCY', error: 'Choose a supported checkout currency.' };
 
     const db = getDb();
-    const [productsSnap, settingsSnap] = await Promise.all([
-      db.doc('catalog/products').get(),
+    const [products, settingsSnap] = await Promise.all([
+      readCatalogList(db, 'products'),
       db.doc('catalog/settings').get(),
     ]);
-    const productsDoc = productsSnap.exists ? productsSnap.data() || {} : {};
     const settings = settingsSnap.exists ? settingsSnap.data() || {} : {};
-    const products = Array.isArray(productsDoc.list) ? productsDoc.list : [];
     const suppliers = Array.isArray(settings.suppliers) ? settings.suppliers : [];
     const product = products.find(p => p && String(p.id) === productId);
 

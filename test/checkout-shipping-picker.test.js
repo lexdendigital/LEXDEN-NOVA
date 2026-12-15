@@ -42,7 +42,7 @@ test('shipping quote failures expose a real retry link and rerun the same safe l
 test('shipping quote gets a longer bounded request window than the former 15-second cutoff',()=>{
   assert.match(state,/const requestTimeoutMs=65000/);
   assert.match(state,/requestTimeoutMs\+5000/);
-  assert.match(support,/async function cjApiPost\(path, body, timeoutMs\)/);
+  assert.match(support,/async function novaApiPost\(path, body, timeoutMs\)/);
   assert.match(support,/Math\.min\(Number\(timeoutMs\), 90000\)/);
   assert.match(support,/code:timedOut \? 'TIMEOUT' : 'NETWORK_ERROR'/);
 });

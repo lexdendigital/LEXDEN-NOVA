@@ -11,7 +11,7 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<meta name="theme-color" content="#0a0e27">
+<meta name="theme-color" content="#0F1B3D">
 <title>LEXDEN NOVA — Digital Tools, Learning & Services</title>
 <meta name="description" content="LEXDEN NOVA brings free tools and resources, apps, courses, templates, eBooks, software, services and selected physical products into one helpful platform.">
 <meta name="keywords" content="digital tools, free resources, apps, online courses, templates, eBooks, software, services, physical products, LEXDEN NOVA">
@@ -34,12 +34,23 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 <meta name="twitter:description" content="Find free tools and resources, apps, courses, templates, eBooks, software, services and selected physical products.">
 <meta name="twitter:image" content="https://lexdendigital.github.io/LEXDEN-NOVA/assets/og-home.png">
 
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1' y1='0' y2='1'%3E%3Cstop offset='0' stop-color='%2300d9ff'/%3E%3Cstop offset='1' stop-color='%23ff006e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='24' fill='%230a0e27'/%3E%3Ctext x='50' y='66' font-size='54' font-family='Arial' font-weight='900' fill='url(%23g)' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="assets/brand/nova-mark.svg" type="image/svg+xml">
 
 <!-- PHASE 3: PWA installability. manifest.json, sw.js and the icon-*.png
      files live alongside index.html — relative paths so this works
      unchanged whether hosted at a domain root (Vercel) or a subpath
      (GitHub Pages, e.g. /LEXDEN-NOVA/). -->
+<link rel="stylesheet" href="css/christmas.css">
+<script>
+/* Christmas 2026 look: switches itself on now and off after 6 January 2027
+   (23:59 Lagos time). Nothing to remove afterwards. Keep this date equal to the
+   products' seasonal.endsAt. */
+(function(){try{var END=Date.parse('2027-01-06T23:59:59+01:00'),START=Date.parse('2026-12-01T00:00:00+01:00'),n=Date.now();
+if(n>=START&&n<=END){var d=document.documentElement;d.classList.add('xmas');window.NOVA_XMAS_ENDS='2027-01-06';
+document.addEventListener('DOMContentLoaded',function(){var a=document.createElement('a');a.className='xmas-bar';a.href='gifts/christmas-gift-guide/';
+a.innerHTML='<span><strong>Christmas prices</strong> on gifts until 6 January. Overseas orders placed now arrive in January.</span><span class="xmas-cta">See the gift guide</span>';
+document.body.insertBefore(a,document.body.firstChild);});}}catch(e){}})();
+</script>
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -47,11 +58,8 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 <meta name="apple-mobile-web-app-title" content="NOVA">
 <meta name="mobile-web-app-capable" content="yes">
 
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://res.cloudinary.com" crossorigin>
-<link rel="preconnect" href="https://cf.cjdropshipping.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<!-- Fonts: system fonts only (Ink & Saffron brand), nothing to download. -->
 
 <!-- Paystack Inline JS/Popup SDK — client only ever uses the PUBLIC key
      (set in Admin → Payments). The secret key lives only in the
@@ -96,6 +104,7 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 </script>
 
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/nova-brand.css">
 </head>
 <body>
 <script>
@@ -116,6 +125,8 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
   <p style="max-width:420px;font-weight:400;line-height:1.5;margin:0">Courses, digital products, services and selected gadgets, with an affiliate programme.</p>
   <nav aria-label="Site sections" style="display:flex;flex-wrap:wrap;gap:6px 14px;justify-content:center;font-weight:600">
     <a href="product/" style="color:inherit">Products</a>
+    <a href="collections/" style="color:inherit">Collections</a>
+    <a href="gifts/" style="color:inherit">Gift ideas</a>
     <a href="feed/" style="color:inherit">Feed</a>
     <a href="affiliate-program/" style="color:inherit">Affiliate programme</a>
     <a href="legal/" style="color:inherit">Legal</a>
@@ -127,6 +138,9 @@ setInterval(function(){if(!document.hidden)fetch(b+'/health',{mode:'no-cors',cac
 <script type="module" src="js/firebase.js"></script>
 
 <script src="js/data.js"></script>
+<script src="js/seasonal.js"></script>
+<script src="js/public-view.js"></script>
+<script src="js/catalog-shards.js"></script>
 <script src="js/state.js"></script>
 <script src="js/core.js"></script>
 <script src="js/support.js"></script>

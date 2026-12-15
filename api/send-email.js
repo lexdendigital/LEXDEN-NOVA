@@ -68,7 +68,57 @@ function setCors(req, res) {
     res.setHeader("Access-Control-Allow-Origin", origin);
   }
   res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+}
+
+// ---- Who may send what (security fix NOVA 2.0, audit finding #7) ----
+// This endpoint used to send ANY template to ANY address with caller-written
+// params, which made it a branded phishing relay. Now:
+//   * reset / verify / order / order_update are server-only (other routes send
+//     them directly through email-shared.js) and are refused here;
+//   * welcome / security go only to the signed-in caller's own verified email;
+//   * contact / newsletter go to the address typed by a guest, but carry only
+//     server-built, allow-listed params (no free text is echoed back);
+//   * admin always goes to the configured admin inbox, never to the caller;
+//   * every recipient gets at most PER_RECIPIENT_MAX mails per window.
+const CLIENT_POLICY = {
+  welcome:    { auth: 'self',  params: [] },
+  security:   { auth: 'self',  params: ['event_type', 'device', 'browser', 'location', 'event_time'] },
+  contact:    { auth: 'guest', params: ['ticket_id', 'received_at', 'topic'] },
+  newsletter: { auth: 'guest', params: [] },
+  admin:      { auth: 'admin-inbox', params: ['event_type', 'reference_id', 'user_email', 'event_time', 'priority', 'details'] },
+};
+const CONTACT_TOPICS = ['General', 'Order issue', 'Bug report', 'Partnership', 'Other'];
+const PER_RECIPIENT_MAX = 3;
+const PER_RECIPIENT_WINDOW_MS = 60 * 60 * 1000;
+const recipientLog = new Map();
+const EMAIL_RE = /^[^\s@<>"]{1,64}@[^\s@<>"]{1,190}\.[a-z]{2,}$/i;
+
+function adminInbox() {
+  return (process.env.ADMIN_NOTIFY_EMAIL || process.env.ADMIN_EMAILS || 'lexdendigital@gmail.com').split(',')[0].trim();
+}
+function cleanParams(raw, allowed) {
+  const out = {};
+  for (const k of allowed) {
+    if (raw && raw[k] != null) out[k] = String(raw[k]).replace(/[<>]/g, '').slice(0, k === 'details' ? 1500 : 160);
+  }
+  return out;
+}
+function recipientAllowed(email, now = Date.now()) {
+  const key = String(email).toLowerCase();
+  const hits = (recipientLog.get(key) || []).filter((t) => now - t < PER_RECIPIENT_WINDOW_MS);
+  if (hits.length >= PER_RECIPIENT_MAX) { recipientLog.set(key, hits); return false; }
+  hits.push(now); recipientLog.set(key, hits);
+  if (recipientLog.size > 5000) recipientLog.delete(recipientLog.keys().next().value);
+  return true;
+}
+async function verifiedCaller(req) {
+  const h = String((req.headers && (req.headers.authorization || req.headers.Authorization)) || '');
+  if (!/^Bearer\s+\S+/.test(h)) return null;
+  try {
+    const { requireAffiliateAuth } = require('./affiliate/shared');
+    return await requireAffiliateAuth(req);
+  } catch (_) { return null; }
 }
 
 module.exports = async function handler(req, res) {
@@ -76,32 +126,43 @@ module.exports = async function handler(req, res) {
   if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
-  const { templateKey, to, params, replyTo } = req.body || {};
-
-  if (!templateKey || !TEMPLATE_ENV_KEY[templateKey]) {
-    return res.status(400).json({ error: "Unknown or missing templateKey. Expected one of: " + Object.keys(TEMPLATE_ENV_KEY).join(", ") });
+  const { templateKey, to, params } = req.body || {};
+  const policy = CLIENT_POLICY[templateKey];
+  if (!policy) {
+    return res.status(400).json({ error: "This email type can't be sent from the browser." });
   }
-  if (!to || !to.email) {
-    return res.status(400).json({ error: "Missing to.email" });
+  let recipient = { email: String((to && to.email) || '').trim(), name: to && to.name ? String(to.name).slice(0, 80) : undefined };
+  let cleaned = cleanParams(params || {}, policy.params);
+
+  if (policy.auth === 'self') {
+    const caller = await verifiedCaller(req);
+    if (!caller || !caller.email) return res.status(401).json({ error: 'Sign in first.' });
+    recipient = { email: caller.email, name: recipient.name };
+  } else if (policy.auth === 'admin-inbox') {
+    recipient = { email: adminInbox(), name: 'LEXDEN NOVA admin' };
+  } else if (templateKey === 'contact' && cleaned.topic && !CONTACT_TOPICS.includes(cleaned.topic)) {
+    cleaned.topic = 'Other';
+  }
+  if (!EMAIL_RE.test(recipient.email)) return res.status(400).json({ error: 'A valid email address is required.' });
+  if (policy.auth !== 'admin-inbox' && !recipientAllowed(recipient.email)) {
+    return res.status(429).json({ error: 'Too many emails to this address. Please try again later.' });
   }
 
   if (!process.env.BREVO_API_KEY) {
-    console.error("BREVO_API_KEY is not set on this Vercel project");
+    console.error("BREVO_API_KEY is not set");
     return res.status(500).json({ error: "Email service is not configured yet" });
   }
   if (!process.env[TEMPLATE_ENV_KEY[templateKey]]) {
-    console.error(`${TEMPLATE_ENV_KEY[templateKey]} is not set on this Vercel project`);
+    console.error(`${TEMPLATE_ENV_KEY[templateKey]} is not set`);
     return res.status(500).json({ error: `Template "${templateKey}" has no Brevo template ID configured yet` });
   }
 
-  const result = await sendEmailGuaranteed({ templateKey, to, params, replyTo });
+  const result = await sendEmailGuaranteed({ templateKey, to: recipient, params: cleaned });
 
   if (!result.ok) {
-    // Not a 500 — the send is queued and WILL go out shortly via
-    // /api/process-email-queue.js, so this isn't really a failure from
-    // the caller's point of view. queued:true lets a caller distinguish
-    // "sent immediately" from "sent shortly" if it cares to.
     return res.status(200).json({ ok: true, queued: true, note: "Immediate send failed twice; queued for automatic retry." });
   }
   return res.status(200).json({ ok: true, messageId: result.messageId });
 };
+module.exports.CLIENT_POLICY = CLIENT_POLICY;
+module.exports._resetRecipientLog = () => recipientLog.clear();

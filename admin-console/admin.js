@@ -1,16 +1,13 @@
 'use strict';
 
 /* =========================================================
-   ADMIN DASHBOARD
-   NOTE ON SECURITY: admin access now goes through a real
-   Firebase Authentication email/password sign-in (see
-   tryAdminLogin below) instead of a plaintext password sitting
-   in this file. The account itself is created once, manually,
-   in the Firebase console (Authentication -> Users -> Add user)
-   — there is no public sign-up form, so only whoever you hand
-   that email+password to can ever reach this screen. Actual
-   write protection for the catalog data lives in your Firestore
-   security rules, which check the signed-in admin's email.
+   ADMIN CONSOLE (private)
+   This file is NOT published with the website. The server hands it
+   out only to the verified admin (GET /api/admin-console, see
+   api/admin-console.js and api/admin/guard.js) after the sign-in
+   box on the public /admin/ page (admin/gate.js). Firestore rules
+   and the server's admin checks remain the real protection for
+   the data itself.
    ========================================================= */
 const ADMIN_TABS = [
   {id:'dashboard', label:'Dashboard', ic:'dashboard'},
@@ -43,35 +40,21 @@ const ADMIN_TABS = [
 function renderAdmin(){
   const app = $('#app');
   if(!appState.adminAuthed){
-    app.innerHTML = `
-    <div class="admin-overlay">
-      <div class="admin-login">
-        <div class="admin-lock-badge">${icon('lock')}</div>
-        <h2 class="font-display">Admin Access</h2>
-        <p class="text-2 small">Sign in with your admin email and password</p>
-        <input type="email" id="adminEmail" placeholder="Admin email" autocomplete="username" style="letter-spacing:normal;">
-        <input type="password" id="adminPass" placeholder="Password" autocomplete="current-password">
-        <div class="flex gap-8">
-          <button class="btn btn-primary" id="adminUnlockBtn" onclick="tryAdminLogin()">Unlock</button>
-          <button class="btn btn-outline" onclick="navigate('#home')">Cancel</button>
-        </div>
-        <p class="small text-2" id="adminErr" style="color:var(--error);"></p>
-        <p class="small text-2" id="adminCloudNote" style="opacity:.7;"></p>
-      </div>
-    </div>`;
-    const passInp = $('#adminPass');
-    passInp.addEventListener('keydown', e=>{ if(e.key==='Enter') tryAdminLogin(); });
+    // Signed out (here or in another tab): throw the console away by
+    // reloading; the public sign-in box (admin/gate.js) takes over.
+    if(window.__adminGate && window.__adminGate.lock) window.__adminGate.lock();
+    else location.reload();
     return;
   }
   app.innerHTML = `
   <div class="admin-overlay">
     <div class="mobile-admin-tabs">
-      ${ADMIN_TABS.map(t=>`<button class="atab ${appState.adminTab===t.id?'active':''}" onclick="setAdminTab('${t.id}')">${icon(t.ic)} ${t.label}</button>`).join('')}
+      ${ADMIN_TABS.map(t=>`<button class="atab ${appState.adminTab===t.id?'active':''}" onclick="setAdminTab(${jsArg(t.id)})">${icon(t.ic)} ${t.label}</button>`).join('')}
     </div>
     <div class="admin-shell">
       <div class="admin-side">
         <div style="padding:10px 12px 16px;font-weight:800;font-family:'Space Grotesk';display:flex;align-items:center;gap:8px;"><img src="${DB.content.logoUrl}" style="width:22px;height:22px;border-radius:6px;object-fit:cover;"> NOVA Admin</div>
-        ${ADMIN_TABS.map(t=>`<div class="atab ${appState.adminTab===t.id?'active':''}" onclick="setAdminTab('${t.id}')">${icon(t.ic)} ${t.label}</div>`).join('')}
+        ${ADMIN_TABS.map(t=>`<div class="atab ${appState.adminTab===t.id?'active':''}" onclick="setAdminTab(${jsArg(t.id)})">${icon(t.ic)} ${t.label}</div>`).join('')}
         <div class="divider"></div>
         <div class="atab" onclick="adminLogout()">${icon('logout')} Exit Admin</div>
       </div>
@@ -80,99 +63,145 @@ function renderAdmin(){
   </div>`;
   renderAdminTab();
 }
-async function tryAdminLogin(){
-  const email = ($('#adminEmail')?.value||'').trim();
-  const pass = $('#adminPass').value;
-  const errEl = $('#adminErr');
-  const btn = $('#adminUnlockBtn');
-  errEl.textContent = '';
-  if(!email || !pass){
-    errEl.textContent = 'Enter both email and password.';
-    return;
-  }
-  if(email.toLowerCase() !== window.__ADMIN_EMAIL.toLowerCase()){
-    errEl.textContent = 'Incorrect email or password. Try again.';
-    if(navigator.vibrate) navigator.vibrate([80,40,80]);
-    return;
-  }
-  if(!window.__fb){ errEl.textContent = 'Still connecting — try again in a moment.'; return; }
-
-  // The ONLY gate: a real Firebase sign-in, race()'d against a hard
-  // timeout so a bad connection can never leave the button stuck on
-  // "Signing in…" — see withTimeout()/window.__adminAuthTimeoutHelper
-  // above for why. Firestore's own rules are the real enforcement here;
-  // this is just what lets the correct admin in.
-  if(btn){ btn.disabled = true; btn.textContent = 'Signing in…'; }
-  const { fbAuth, signInWithEmailAndPassword } = window.__fb;
-  try{
-    // SPEED FIX: a single stalled attempt on a slow/flaky mobile
-    // connection used to mean tapping Unlock all over again by hand. This
-    // now tries fast (5s) and — ONLY if that attempt genuinely timed out,
-    // never on a wrong-password rejection, which comes back from Firebase
-    // almost immediately and should surface right away — silently retries
-    // once more before giving up and showing an error. Most real
-    // connections recover within one retry; this just removes the need to
-    // notice the failure and re-tap manually.
-    let result;
-    try{
-      result = await withTimeout(
-        signInWithEmailAndPassword(fbAuth, email, pass), 5000,
-        'timeout'
-      );
-    }catch(firstErr){
-      if(firstErr && firstErr.message === 'timeout'){
-        if(btn) btn.textContent = 'Still trying…';
-        result = await withTimeout(
-          signInWithEmailAndPassword(fbAuth, email, pass), 5000,
-          'Sign-in is taking too long — check your connection and try again.'
-        );
-      } else {
-        throw firstErr;
-      }
-    }
-    appState.adminAuthed = true;
-    window.__adminCloudAuthed = true;
-    logActivity('Admin', 'Logged into admin dashboard');
-    renderAdmin();
-    if(window.__leadsError){ window.__leadsCache = null; refreshLeads(); }
-  }catch(e){
-    console.warn('Admin sign-in failed:', e);
-    const code = e && e.code;
-    // BUGFIX ("incorrect email/password even when correct"): current
-    // Firebase Auth deliberately no longer distinguishes "wrong password"
-    // from "no account exists for this email" — both come back as
-    // auth/invalid-credential (a 2023+ change to stop leaking which
-    // emails have accounts). auth/user-not-found/auth/wrong-password are
-    // kept here only for older SDK behavior; on current versions
-    // invalid-credential is what actually fires. The one genuinely likely
-    // cause of "this is definitely my real password and it's still
-    // rejected": the ruthanselem2@gmail.com account was never actually
-    // created in Firebase Console (this app's local-password gate used
-    // to make that optional — it no longer is, now that the real gate is
-    // real Firebase sign-in). The message below says so plainly instead
-    // of just insisting the password is wrong.
-    errEl.textContent =
-      (code==='auth/invalid-credential' || code==='auth/wrong-password' || code==='auth/user-not-found') ? `Wrong password — or no account exists yet for ${window.__ADMIN_EMAIL}. If you haven't already, create that exact email + password once in Firebase Console → Authentication → Users → Add user, then try again.`
-      : code==='auth/too-many-requests' ? 'Too many attempts — wait a bit before trying again.'
-      : code==='auth/network-request-failed' ? 'Network problem — check your connection and try again.'
-      : `Could not sign in (${code || (e && e.message) || 'unknown error'}). If this is the first time, make sure the ${window.__ADMIN_EMAIL} account exists in Firebase Console → Authentication → Users.`;
-    if(navigator.vibrate) navigator.vibrate([80,40,80]);
-  } finally {
-    if(btn){ btn.disabled = false; btn.textContent = 'Unlock'; }
-  }
-}
 async function adminLogout(){
   window.__explicitSignOut = true;
   try{ localStorage.removeItem('ln_signed_in_uid'); }catch(e){}
   appState.adminAuthed = false;
-  navigate('#home');
+  // Sign out first, then leave the page so the console is dropped from memory.
   if(window.__fb){
     const { fbAuth, signOut } = window.__fb;
-    try{
-      await signOut(fbAuth);
-    }catch(e){ console.warn('Sign out failed', e); }
+    try{ await signOut(fbAuth); }catch(e){ console.warn('Sign out failed', e); }
   }
+  location.replace((window.__BASE||'../') + 'index.html#home');
 }
+// ---- Two-step sign-in (authenticator app) for the admin account ----
+// Uses Firebase's TOTP second factor. Needs the owner to switch on
+// multi-factor sign-in (TOTP) once for the Firebase project; see
+// docs/NOVA-2.0/DEPLOYMENT-GUIDE.md. Once set up, every admin sign-in asks
+// for the 6-digit code (admin/gate.js), and ADMIN_REQUIRE_MFA=1 on Render
+// makes the server refuse any admin sign-in without it.
+const ADMIN_MFA_AUTH_MODULE = 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+window.__adminMfa = window.__adminMfa || { secret: null, busy: false, msg: '', factors: null };
+
+// Enrolled second factors, read through Firebase's multiFactor() helper.
+// null = not checked yet (the card then checks and redraws itself).
+async function adminMfaRefreshStatus(){
+  const st = window.__adminMfa;
+  if(st.checking) return;
+  st.checking = true;
+  try{
+    const m = await import(ADMIN_MFA_AUTH_MODULE);
+    const u = window.fbAuth && window.fbAuth.currentUser;
+    st.factors = u ? (m.multiFactor(u).enrolledFactors || []).map(f=>({ factorId: f.factorId, name: f.displayName || '' })) : [];
+  }catch(e){ st.factors = []; }
+  st.checking = false;
+  adminMfaRedraw();
+}
+
+function adminMfaCardHtml(){
+  const st = window.__adminMfa;
+  if(st.factors == null){ setTimeout(adminMfaRefreshStatus, 0); }
+  const factors = st.factors || [];
+  const on = factors.some(f=>f.factorId === 'totp');
+  let body;
+  if(st.factors == null){
+    body = `<div class="log-row small text-2">Checking…</div>`;
+  } else if(on){
+    body = `<div class="log-row">✅ On. Every admin sign-in asks for the 6-digit code from your authenticator app.</div>
+      <div class="log-row small text-2">Server lock (Render setting ADMIN_REQUIRE_MFA=1) makes the server refuse any admin sign-in without the code. Turn it on now if you have not.</div>`;
+  } else if(st.secret){
+    const key = String(st.secret.secretKey||'').replace(/(.{4})/g,'$1 ').trim();
+    body = `<div class="log-row small">1. Open Google Authenticator (or Microsoft Authenticator, Authy). On this phone you can tap
+        <a href="${escapeHtml(st.uri||'#')}" rel="noopener">add to my authenticator app</a>; on a computer choose “Enter a setup key” and type:</div>
+      <div class="log-row" style="font-family:'JetBrains Mono',monospace;font-size:15px;letter-spacing:1px;user-select:all;">${escapeHtml(key)}</div>
+      <div class="log-row small">2. Type the 6-digit code the app shows:</div>
+      <div class="flex gap-8" style="flex-wrap:wrap;">
+        <input id="adminMfaEnrollCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" style="max-width:140px;">
+        <button class="btn btn-primary btn-sm" onclick="adminMfaFinish()" ${st.busy?'disabled':''}>Turn on</button>
+        <button class="btn btn-outline btn-sm" onclick="adminMfaCancel()">Cancel</button>
+      </div>`;
+  } else {
+    body = `<div class="log-row">⚠️ Off. Anyone who learns the admin password can sign in.</div>
+      <div class="flex gap-8" style="flex-wrap:wrap;">
+        <button class="btn btn-primary btn-sm" onclick="adminMfaStart()" ${st.busy?'disabled':''}>Set up an authenticator app</button>
+        ${st.needsProject ? `<button class="btn btn-outline btn-sm" onclick="adminMfaEnableProject()" ${st.busy?'disabled':''}>Switch on authenticator sign-in for the project</button>` : ''}
+      </div>`;
+  }
+  return `<div class="card" id="adminMfaCard" style="padding:14px;margin-bottom:16px;border:1px solid ${on?'var(--border)':'var(--warning, #b7791f)'};">
+      <h3 style="font-size:14px;margin-bottom:6px;">🔐 Two-step sign-in</h3>
+      ${body}
+      ${st.msg?`<div class="log-row small" style="color:var(--error);">${escapeHtml(st.msg)}</div>`:''}
+    </div>`;
+}
+
+function adminMfaRedraw(){
+  const card = document.getElementById('adminMfaCard');
+  if(card) card.outerHTML = adminMfaCardHtml();
+}
+
+function adminMfaExplain(e){
+  const code = e && e.code;
+  if(code === 'auth/requires-recent-login') return 'For safety this needs a fresh sign-in: choose Exit Admin, sign in again, then set this up straight away.';
+  if(code === 'auth/operation-not-allowed' || code === 'auth/admin-restricted-operation' || code === 'auth/unsupported-first-factor'){
+    window.__adminMfa.needsProject = true;
+    return 'Authenticator sign-in is not switched on for the Firebase project yet. Use the button below, then set it up.';
+  }
+  if(code === 'auth/invalid-verification-code') return 'That code did not match. Type the newest code from the app.';
+  return 'Could not complete this: ' + ((e && (code || e.message)) || 'unknown error');
+}
+
+async function adminMfaStart(){
+  const st = window.__adminMfa;
+  st.busy = true; st.msg = ''; adminMfaRedraw();
+  try{
+    const m = await import(ADMIN_MFA_AUTH_MODULE);
+    const user = window.fbAuth.currentUser;
+    const session = await m.multiFactor(user).getSession();
+    st.secret = await m.TotpMultiFactorGenerator.generateSecret(session);
+    st.uri = st.secret.generateQrCodeUrl(user.email || 'admin', 'LEXDEN NOVA Admin');
+  }catch(e){ st.secret = null; st.msg = adminMfaExplain(e); }
+  st.busy = false; adminMfaRedraw();
+}
+
+async function adminMfaFinish(){
+  const st = window.__adminMfa;
+  const code = (document.getElementById('adminMfaEnrollCode')?.value || '').replace(/\D/g,'');
+  if(code.length !== 6){ st.msg = 'Type the 6-digit code from the app.'; adminMfaRedraw(); return; }
+  st.busy = true; st.msg = ''; adminMfaRedraw();
+  try{
+    const m = await import(ADMIN_MFA_AUTH_MODULE);
+    const assertion = m.TotpMultiFactorGenerator.assertionForEnrollment(st.secret, code);
+    await m.multiFactor(window.fbAuth.currentUser).enroll(assertion, 'Authenticator app');
+    st.secret = null; st.uri = ''; st.factors = null;
+    logActivity('Admin', 'Turned on two-step sign-in');
+    toast('Two-step sign-in is on', 'success');
+  }catch(e){ st.msg = adminMfaExplain(e); }
+  st.busy = false; adminMfaRedraw();
+}
+
+// Asks the server to allow authenticator-app sign-in for the Firebase project
+// (POST /api/admin-mfa-setup, verified admin only), then starts the setup.
+async function adminMfaEnableProject(){
+  const st = window.__adminMfa;
+  st.busy = true; st.msg = ''; adminMfaRedraw();
+  try{
+    const r = await withTimeout(fetch(API_BASE + '/api/admin-mfa-setup', {
+      method:'POST', headers: await novaAuthHeaders(), cache:'no-store', credentials:'omit',
+    }), 60000, 'The server did not answer in time.');
+    let d = {}; try{ d = await r.json(); }catch(e){}
+    if(!r.ok || !d.ok){ st.msg = d.error || ('The server refused (' + r.status + ').'); st.busy = false; adminMfaRedraw(); return; }
+    st.needsProject = false;
+    logActivity('Admin', 'Allowed authenticator sign-in for the project');
+  }catch(e){ st.msg = e.message || 'Could not reach the server.'; st.busy = false; adminMfaRedraw(); return; }
+  st.busy = false;
+  adminMfaStart();
+}
+
+function adminMfaCancel(){
+  Object.assign(window.__adminMfa, { secret: null, uri: '', msg: '', busy: false });
+  adminMfaRedraw();
+}
+
 function setAdminTab(id){ appState.adminTab = id; renderAdminTab(); }
 
 function renderAdminTab(){
@@ -206,8 +235,9 @@ function adminDashboard(){
     <div class="card" style="padding:14px;margin-bottom:16px;border:1px solid ${cs.ok===false?'var(--error)':'var(--border)'};">
       <h3 style="font-size:14px;margin-bottom:6px;">☁️ Cloud connection</h3>
       <div class="log-row">${cloudLine}</div>
-      <div class="log-row small text-2">Signed in as: ${window.__fbAdminEmail || 'not signed in as admin'}</div>
+      <div class="log-row small text-2">Signed in as: ${escapeHtml(window.__fbAdminEmail || 'not signed in as admin')}</div>
     </div>
+    ${adminMfaCardHtml()}
     <div class="stat-grid">
       <div class="stat-box"><div class="num">${products.length}</div><div class="lbl">Total products</div></div>
       <div class="stat-box"><div class="num">${DB.categories.length}</div><div class="lbl">Categories</div></div>
@@ -263,7 +293,7 @@ function adminProducts(){
         ${products.map(p=>`<tr>
           <td>${escapeHtml(p.name)}</td><td>${escapeHtml(p.category)}</td><td>${fmtPrice(p.price)}</td><td>${p.salePrice?fmtPrice(p.salePrice):'—'}</td>
           <td>${p.status==='draft'?'📝 Draft':'✅ Published'}</td>
-          <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openProductForm('${p.id}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteProduct('${p.id}')">Delete</button></td>
+          <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openProductForm(${jsArg(p.id)})">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteProduct(${jsArg(p.id)})">Delete</button></td>
         </tr>`).join('')}
       </tbody>
     </table>
@@ -422,9 +452,9 @@ function openProductForm(id){
         </div>
         <p class="small text-2" id="f_cjLastSynced" style="margin:4px 0 8px;">${p&&p.physical&&p.physical.cj&&p.physical.cj.lastSyncedAt?'Last synced: '+new Date(p.physical.cj.lastSyncedAt).toLocaleString():'Never synced with CJ.'}</p>
         <div class="flex gap-8" style="flex-wrap:wrap;">
-          <button type="button" class="btn btn-outline btn-sm" onclick="cjTestProductMapping('${p?p.id:''}')">Test CJ Product</button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="cjRefreshStock('${p?p.id:''}')">Refresh Inventory</button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="cjRefreshVariants('${p?p.id:''}')">Refresh Variants</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="cjTestProductMapping(${jsArg(p?p.id:'')})">Test CJ Product</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="cjRefreshStock(${jsArg(p?p.id:'')})">Refresh Inventory</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="cjRefreshVariants(${jsArg(p?p.id:'')})">Refresh Variants</button>
         </div>
         <p class="small text-2" style="margin-top:6px;">These identifiers are what checkout uses to auto-create the CJ fulfilment order after payment — see Admin → CJ Dropshipping for connection status and import tools.</p>
       </details>
@@ -510,7 +540,7 @@ function openProductForm(id){
       <span class="text-2 small">Use exactly one question and answer per line, separated by ||.</span>
     </div>
     <div class="flex gap-8">
-      <button class="btn btn-primary" id="productSaveBtn" onclick="saveProduct('${p?p.id:''}')">Save</button>
+      <button class="btn btn-primary" id="productSaveBtn" onclick="saveProduct(${jsArg(p?p.id:'')})">Save</button>
       <button class="btn btn-outline" onclick="$('#productFormWrap').innerHTML=''">Cancel</button>
     </div>
   </div>`;
@@ -1014,7 +1044,7 @@ function adminCategories(){
       </div>
     </div>
     <table class="admin-table"><thead><tr><th>Name</th><th># Products</th><th></th></tr></thead>
-    <tbody>${cats.map(c=>`<tr><td>${escapeHtml(c.name)}</td><td>${DB.legacyProducts.filter(p=>p.category===c.id).length}</td><td><button class="btn btn-danger btn-sm" onclick="deleteCategory('${c.id}')">Delete</button></td></tr>`).join('')}</tbody></table>`;
+    <tbody>${cats.map(c=>`<tr><td>${escapeHtml(c.name)}</td><td>${DB.legacyProducts.filter(p=>p.category===c.id).length}</td><td><button class="btn btn-danger btn-sm" onclick="deleteCategory(${jsArg(c.id)})">Delete</button></td></tr>`).join('')}</tbody></table>`;
 }
 function addCategory(){
   const name = $('#newCatName').value.trim();
@@ -1069,7 +1099,7 @@ function adminContent(){
       <table class="admin-table"><thead><tr><th>Name</th><th>Role</th><th></th></tr></thead>
       <tbody>${DB.management.map(m=>`<tr>
         <td>${escapeHtml(m.name)}</td><td>${escapeHtml(m.role||'')}</td>
-        <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openManagementForm('${m.id}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteManagement('${m.id}')">Delete</button></td>
+        <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openManagementForm(${jsArg(m.id)})">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteManagement(${jsArg(m.id)})">Delete</button></td>
       </tr>`).join('') || '<tr><td colspan="3">No team members added yet.</td></tr>'}</tbody></table>
     </div>`;
 }
@@ -1095,7 +1125,7 @@ function openManagementForm(id){
       <div class="form-field"><label>Role</label><input id="mg_role" value="${m?escapeHtml(m.role||''):''}"></div>
     </div>
     <div class="form-field"><label>Bio</label><textarea id="mg_bio">${m?escapeHtml(m.bio||''):''}</textarea></div>
-    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveManagement('${m?m.id:''}')">Save</button><button class="btn btn-outline" onclick="$('#mgmtFormWrap').innerHTML=''">Cancel</button></div>
+    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveManagement(${jsArg(m?m.id:'')})">Save</button><button class="btn btn-outline" onclick="$('#mgmtFormWrap').innerHTML=''">Cancel</button></div>
   </div>`;
 }
 function saveManagement(id){
@@ -1132,9 +1162,9 @@ function adminTestimonials(){
     <table class="admin-table"><thead><tr><th>Product</th><th>Name</th><th>Rating</th><th>Text</th><th></th></tr></thead>
     <tbody>${list.map(t=>`<tr>
       <td>${escapeHtml(findProduct(t.productId)?.name||t.productId)}</td>
-      <td>${escapeHtml(t.name)}</td><td>${'★'.repeat(t.rating)}</td>
-      <td style="max-width:220px;">${escapeHtml(t.text.slice(0,80))}${t.text.length>80?'…':''}</td>
-      <td><button class="btn btn-danger btn-sm" onclick="deleteTestimonial('${t.id}')">Delete</button></td>
+      <td>${escapeHtml(t.name)}</td><td>${'★'.repeat(clampRating(t.rating))}</td>
+      <td style="max-width:220px;">${escapeHtml(String(t.text||'').slice(0,80))}${String(t.text||'').length>80?'…':''}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="deleteTestimonial(${jsArg(t.id)})">Delete</button></td>
     </tr>`).join('') || '<tr><td colspan="5">No reviews yet.</td></tr>'}</tbody></table>`;
 }
 function deleteTestimonial(id){
@@ -1174,7 +1204,7 @@ async function fetchLeadsFromCloud(force){
       'Timed out loading messages — check your connection and tap Retry.'
     );
     const list = [];
-    snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     list.sort((a,b)=> new Date(b.at||0) - new Date(a.at||0));
     window.__leadsCache = list;
     window.__leadsError = null;
@@ -1213,15 +1243,15 @@ function adminLeads(){
           </div>
           <div class="flex gap-8">
             <a class="btn btn-outline btn-sm" href="mailto:${encodeURIComponent(l.email||'')}?subject=${encodeURIComponent('Re: your message to LEXDEN NOVA')}">Reply</a>
-            <button class="btn btn-danger btn-sm" onclick="deleteLead('${l.id}')">Delete</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteLead(${jsArg(l.id)})">Delete</button>
           </div>
         </div>
         <p style="font-size:13.5px;margin-top:8px;">${escapeHtml(l.message||'')}</p>
         <div class="form-field" style="margin-top:10px;margin-bottom:0;">
           <label class="small text-2">Admin note (private)</label>
           <div class="flex gap-8">
-            <input id="leadNote_${l.id}" value="${escapeHtml(l.note||'')}" placeholder="e.g. followed up 12/08, resolved" style="flex:1;">
-            <button class="btn btn-outline btn-sm" onclick="saveLeadNote('${l.id}')">Save</button>
+            <input id="leadNote_${escapeHtml(l.id)}" value="${escapeHtml(l.note||'')}" placeholder="e.g. followed up 12/08, resolved" style="flex:1;">
+            <button class="btn btn-outline btn-sm" onclick="saveLeadNote(${jsArg(l.id)})">Save</button>
           </div>
         </div>
       </div>`).join('') : '<p class="text-2 small">No messages yet.</p>'}`;
@@ -1250,7 +1280,7 @@ async function fetchNewsletterSubsFromCloud(force){
       'Timed out loading subscribers — check your connection and tap Retry.'
     );
     const list = [];
-    snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     list.sort((a,b)=> new Date(b.at||0) - new Date(a.at||0));
     window.__newsletterCache = list;
     window.__newsletterError = null;
@@ -1290,7 +1320,7 @@ function adminNewsletter(){
           </div>
           <div class="flex gap-8">
             <a class="btn btn-outline btn-sm" href="mailto:${encodeURIComponent(s.email||'')}">Email</a>
-            <button class="btn btn-danger btn-sm" onclick="deleteNewsletterSub('${s.id}')">Delete</button>
+            <button class="btn btn-danger btn-sm" onclick="deleteNewsletterSub(${jsArg(s.id)})">Delete</button>
           </div>
         </div>
       </div>`).join('') : '<p class="text-2 small">No subscribers yet.</p>'}`;
@@ -1335,7 +1365,7 @@ async function fetchUsersFromCloud(force){
       'Timed out loading users — check your connection and tap Retry.'
     );
     const list = [];
-    snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     list.sort((a,b)=> new Date(b.createdAt||0) - new Date(a.createdAt||0));
     window.__usersCache = list;
     window.__usersError = null;
@@ -1434,7 +1464,7 @@ function adminSuppliers(){
       <td>${escapeHtml((FULFILMENT_METHODS.find(m=>m.value===s.fulfilmentMethod)||{}).label || s.fulfilmentMethod || '—')}${s.apiAvailable?' <span class="chip" style="display:inline-block;">API</span>':''}</td>
       <td>${s.active ? '<span style="color:#5FD6A5;">● Active</span>' : '<span style="color:#e05a5a;">● Inactive</span>'}<div class="text-2 small">${escapeHtml(s.connectionStatus||'—')}</div></td>
       <td>${s.priority ?? '—'}${s.backupPriority ? ` / bk ${s.backupPriority}` : ''}</td>
-      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openSupplierForm('${s.id}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteSupplier('${s.id}')">Delete</button></td>
+      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openSupplierForm(${jsArg(s.id)})">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteSupplier(${jsArg(s.id)})">Delete</button></td>
     </tr>`).join('') || '<tr><td colspan="5">No suppliers yet.</td></tr>'}</tbody></table>`;
 }
 function openSupplierForm(id){
@@ -1484,7 +1514,7 @@ function openSupplierForm(id){
       <div class="form-field"><label>Last verified</label><input id="sup_lastVerified" type="date" value="${s&&s.lastVerified?s.lastVerified:''}"></div>
     </div>
     <div class="form-field"><label>Notes</label><textarea id="sup_notes">${s?escapeHtml(s.notes||''):''}</textarea></div>
-    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveSupplier('${s?s.id:''}')">Save</button><button class="btn btn-outline" onclick="$('#supplierFormWrap').innerHTML=''">Cancel</button></div>
+    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveSupplier(${jsArg(s?s.id:'')})">Save</button><button class="btn btn-outline" onclick="$('#supplierFormWrap').innerHTML=''">Cancel</button></div>
   </div>`;
 }
 function toggleSupplierApiFields(){
@@ -1557,14 +1587,14 @@ function adminSupplierRouting(){
             <label>Backup supplier</label>
             ${customSelect('route_backup_'+p.id, r.backupSupplierId||'', [{value:'',label:'None'}, ...suppliers.map(s=>({value:s.id,label:s.name}))], 'None')}
           </div>
-          <div class="form-field"><label>Minimum margin (%)</label><input id="route_minMargin_${p.id}" type="number" min="0" value="${r.minMargin!=null?r.minMargin:''}"></div>
-          <div class="form-field"><label>Maximum acceptable cost</label><input id="route_maxCost_${p.id}" type="number" min="0" value="${r.maxCost!=null?r.maxCost:''}"></div>
+          <div class="form-field"><label>Minimum margin (%)</label><input id="route_minMargin_${escapeHtml(p.id)}" type="number" min="0" value="${r.minMargin!=null?r.minMargin:''}"></div>
+          <div class="form-field"><label>Maximum acceptable cost</label><input id="route_maxCost_${escapeHtml(p.id)}" type="number" min="0" value="${r.maxCost!=null?r.maxCost:''}"></div>
           <div class="form-field">
             <label>Routing active</label>
             ${customSelect('route_active_'+p.id, r.active===false?'no':'yes', [{value:'yes',label:'Yes'},{value:'no',label:'No'}], '')}
           </div>
         </div>
-        <button class="btn btn-primary btn-sm" onclick="saveSupplierRouting('${p.id}')">Save routing</button>
+        <button class="btn btn-primary btn-sm" onclick="saveSupplierRouting(${jsArg(p.id)})">Save routing</button>
       </div>`;
     }).join('') : '<p class="text-2 small">No physical products yet — set a product\'s type to Physical on the Products tab first.</p>'}
   `;
@@ -1601,7 +1631,7 @@ function adminFaqs(){
     <tbody>${list.map(f=>`<tr>
       <td style="max-width:220px;">${escapeHtml(f.q)}</td>
       <td style="max-width:280px;">${escapeHtml(f.a.slice(0,90))}${f.a.length>90?'…':''}</td>
-      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openFaqForm('${f.id}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteFaq('${f.id}')">Delete</button></td>
+      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openFaqForm(${jsArg(f.id)})">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteFaq(${jsArg(f.id)})">Delete</button></td>
     </tr>`).join('') || '<tr><td colspan="3">No FAQs yet.</td></tr>'}</tbody></table>`;
 }
 function openFaqForm(id){
@@ -1611,7 +1641,7 @@ function openFaqForm(id){
     <h3>${f?'Edit':'Add'} FAQ</h3>
     <div class="form-field"><label>Question</label><input id="faq_q" value="${f?escapeHtml(f.q):''}"></div>
     <div class="form-field"><label>Answer</label><textarea id="faq_a">${f?escapeHtml(f.a):''}</textarea></div>
-    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveFaq('${f?f.id:''}')">Save</button><button class="btn btn-outline" onclick="$('#faqFormWrap').innerHTML=''">Cancel</button></div>
+    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveFaq(${jsArg(f?f.id:'')})">Save</button><button class="btn btn-outline" onclick="$('#faqFormWrap').innerHTML=''">Cancel</button></div>
   </div>`;
 }
 function saveFaq(id){
@@ -1692,8 +1722,8 @@ function adminBranding(){
             <label>${g[0].toUpperCase()+g.slice(1)}</label>
             <img src="${c['defaultAvatar'+g[0].toUpperCase()+g.slice(1)]||DEFAULT_LOGO_DATA_URI}" id="genderAvatarPreview_${g}" style="width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--surface);border:1px solid var(--border);display:block;margin-bottom:6px;">
             <input id="genderAvatarUrl_${g}" placeholder="Media URL (https://…)" value="${escapeHtml(c['defaultAvatar'+g[0].toUpperCase()+g.slice(1)]||'')}" style="font-size:12px;margin-bottom:6px;" oninput="$('#genderAvatarPreview_${g}').src=this.value">
-            <button class="btn btn-outline btn-sm" style="margin-bottom:6px;" onclick="saveGenderAvatarUrl('${g}')">Save URL</button>
-            <input type="file" accept="image/*" id="genderAvatarInput_${g}" style="font-size:12px;" onchange="uploadGenderAvatarFile('${g}', this)">
+            <button class="btn btn-outline btn-sm" style="margin-bottom:6px;" onclick="saveGenderAvatarUrl(${jsArg(g)})">Save URL</button>
+            <input type="file" accept="image/*" id="genderAvatarInput_${g}" style="font-size:12px;" onchange="uploadGenderAvatarFile(${jsArg(g)}, this)">
             <span id="genderAvatarStatus_${g}" class="small text-2"></span>
           </div>`).join('')}
       </div>
@@ -1878,7 +1908,7 @@ function adminServicesTab(){
     <tbody>${list.map(s=>`<tr>
       <td style="font-size:20px;">${s.ic}</td><td>${escapeHtml(s.title)}</td>
       <td style="max-width:280px;">${escapeHtml(s.desc.slice(0,90))}${s.desc.length>90?'…':''}</td>
-      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openServiceForm('${s.id}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteService('${s.id}')">Delete</button></td>
+      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openServiceForm(${jsArg(s.id)})">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteService(${jsArg(s.id)})">Delete</button></td>
     </tr>`).join('') || '<tr><td colspan="4">No services yet.</td></tr>'}</tbody></table>`;
 }
 function openServiceForm(id){
@@ -1891,7 +1921,7 @@ function openServiceForm(id){
       <div class="form-field"><label>Title</label><input id="sv_title" value="${s?escapeHtml(s.title):''}"></div>
     </div>
     <div class="form-field"><label>Description</label><textarea id="sv_desc">${s?escapeHtml(s.desc):''}</textarea></div>
-    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveService('${s?s.id:''}')">Save</button><button class="btn btn-outline" onclick="$('#serviceFormWrap').innerHTML=''">Cancel</button></div>
+    <div class="flex gap-8"><button class="btn btn-primary" onclick="saveService(${jsArg(s?s.id:'')})">Save</button><button class="btn btn-outline" onclick="$('#serviceFormWrap').innerHTML=''">Cancel</button></div>
   </div>`;
 }
 function saveService(id){
@@ -1926,7 +1956,7 @@ function adminFeed(){
     <tbody>${list.map(p=>`<tr>
       <td style="max-width:220px;">${escapeHtml(p.title)}</td><td>${(p.media||[]).length} item(s)</td>
       <td>${p.important?'⭐ Yes':'—'}</td><td>${p.date||''}</td>
-      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openFeedForm('${p.id}')">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteFeedPost('${p.id}')">Delete</button></td>
+      <td class="flex gap-8"><button class="btn btn-ghost btn-sm" onclick="openFeedForm(${jsArg(p.id)})">Edit</button><button class="btn btn-danger btn-sm" onclick="deleteFeedPost(${jsArg(p.id)})">Delete</button></td>
     </tr>`).join('') || '<tr><td colspan="5">No feed posts yet.</td></tr>'}</tbody></table>`;
 }
 function openFeedForm(id){
@@ -1964,7 +1994,7 @@ function openFeedForm(id){
         </div>
       </div>`).join('')}
     </div>
-    <div class="flex gap-8"><button class="btn btn-primary" id="feedSaveBtn" onclick="saveFeedPost('${p?p.id:''}')">Save</button><button class="btn btn-outline" onclick="$('#feedFormWrap').innerHTML=''">Cancel</button></div>
+    <div class="flex gap-8"><button class="btn btn-primary" id="feedSaveBtn" onclick="saveFeedPost(${jsArg(p?p.id:'')})">Save</button><button class="btn btn-outline" onclick="$('#feedFormWrap').innerHTML=''">Cancel</button></div>
   </div>`;
 }
 // BUGFIX (same root cause as saveProduct, above): was fire-and-forget on
@@ -2021,7 +2051,7 @@ async function cjApiGet(path, ms){
   const base = cjBackendUrl();
   if(!base) return {ok:false, error:'Set the CJ backend API base URL below first.'};
   try{
-    const r = await withTimeout(fetch(base+path), ms||45000, 'The server did not answer in time. Try once more in a minute.');
+    const r = await withTimeout(fetch(base+path, {headers: await novaAuthHeaders(), cache:'no-store'}), ms||45000, 'The server did not answer in time. Try once more in a minute.');
     if(!r.ok) return {ok:false, error:`The server answered with an error [code ${r.status}].`};
     return await r.json();
   }catch(e){
@@ -2109,7 +2139,7 @@ function cjImportedProductsTable(){
       <td>${escapeHtml(p.status)}</td>
       <td>${escapeHtml(p.physical.cj.variantId||'—')}</td>
       <td>${escapeHtml(p.physical.stockStatus||'unknown')}</td>
-      <td><button class="btn btn-ghost btn-sm" onclick="openProductForm('${p.id}')">Open</button></td>
+      <td><button class="btn btn-ghost btn-sm" onclick="openProductForm(${jsArg(p.id)})">Open</button></td>
     </tr>`).join('')}
   </tbody></table>`;
 }
@@ -2165,7 +2195,7 @@ async function cjRunImportSearch(){
       <p class="small" style="font-weight:700;">${escapeHtml((p.name||'').slice(0,80))}</p>
       <p class="small text-2">${p.priceText?escapeHtml(String(p.priceText).replace(/^\$?/,'$')):(p.sellPrice!=null?'$'+Number(p.sellPrice).toFixed(2):'Price on import')}${p.stock!=null?' · '+Number(p.stock).toLocaleString()+' in stock':''}</p>
       ${p.categoryName?`<p class="small text-2">${escapeHtml(p.categoryName)}</p>`:''}
-      <button class="btn btn-primary btn-sm" style="width:100%;margin-top:6px;" onclick="importCjProduct('${escapeHtml(p.pid)}')">Import</button>
+      <button class="btn btn-primary btn-sm" style="width:100%;margin-top:6px;" onclick="importCjProduct(${jsArg(p.pid)})">Import</button>
     </div>`).join('')}</div>`);
 }
 async function importCjProduct(pid){
@@ -2691,7 +2721,7 @@ async function fetchAffiliatesFromCloud(force){
   }catch(e){ console.warn('Server affiliate list failed, using Firestore', e); }
   try{
     const snap = await withTimeout(getDocs(collection(fbDb, "affiliates")), 15000, 'Timed out loading affiliates — check your connection and tap Retry.');
-    const list = []; snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    const list = []; snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     window.__affiliatesCache = list; window.__affiliatesError = null;
     return list;
   }catch(e){
@@ -2709,7 +2739,7 @@ async function fetchAffiliateWithdrawalsFromCloud(force){
   const { fbDb, collection, getDocs } = window.__fb;
   try{
     const snap = await withTimeout(getDocs(collection(fbDb, "affiliateWithdrawals")), 15000, 'Timed out loading withdrawals — check your connection and tap Retry.');
-    const list = []; snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    const list = []; snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     list.sort((a,b)=> (b.requestedAt?.seconds||0) - (a.requestedAt?.seconds||0));
     window.__affWithdrawalsCache = list; window.__affWithdrawalsError = null;
     return list;
@@ -2771,7 +2801,7 @@ function adminAffiliateProgram(){
         <div class="text-2 small">${escapeHtml(a.email||'')} · ${escapeHtml(a.whatsapp||'')}</div>
         <div class="text-2 small">${escapeHtml(a.payoutAccount?.bank||'')} · ${escapeHtml(a.payoutAccount?.accountNumber||'')} · ${escapeHtml(a.payoutAccount?.accountName||'')}</div>
         <div class="text-2 small" style="opacity:.6;">doc id: ${escapeHtml(a.id)}</div>
-        <button class="btn btn-primary btn-sm mt-8" onclick="adminApproveAffiliate('${a.id}')">Approve</button>
+        <button class="btn btn-primary btn-sm mt-8" onclick="adminApproveAffiliate(${jsArg(a.id)})">Approve</button>
       </div>`).join('') : '<p class="text-2 small">None right now.</p>'}
   </div>
 
@@ -2781,7 +2811,7 @@ function adminAffiliateProgram(){
       <div class="card" style="padding:12px;margin-bottom:8px;">
         <div style="font-weight:700;">${escapeHtml(a.displayName||'—')}</div>
         <div class="text-2 small">Earned ₦${(a.totalEarned||0).toLocaleString()} · Available ₦${(a.balanceAvailable||0).toLocaleString()} · Withdrawn ₦${(a.totalWithdrawn||0).toLocaleString()}</div>
-        <button class="btn btn-outline btn-sm mt-8" onclick="adminSuspendAffiliate('${a.id}')">Suspend</button>
+        <button class="btn btn-outline btn-sm mt-8" onclick="adminSuspendAffiliate(${jsArg(a.id)})">Suspend</button>
       </div>`).join('') : '<p class="text-2 small">None yet.</p>'}
   </div>
 
@@ -2831,7 +2861,7 @@ async function fetchActiveCreators(force){
   const { fbDb, collection, getDocs } = window.__fb;
   try{
     const snap = await withTimeout(getDocs(collection(fbDb, "creators")), 15000, 'Timed out loading creators.');
-    const list = []; snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    const list = []; snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     window.__activeCreatorsCache = list; window.__activeCreatorsError = null;
     return list;
   }catch(e){ console.warn('creators list failed', e); window.__activeCreatorsError = e.message || 'Could not load creators.'; return []; }
@@ -2885,15 +2915,15 @@ function adminCreatorApplications(){
 
   <div class="card" style="padding:16px;margin-bottom:16px;">
     <h3 style="font-size:14px;margin-bottom:8px;">New — Submitted (${submitted.length})</h3>
-    ${submitted.length ? submitted.map(a=>appCard(a, `<button class="btn btn-primary btn-sm" onclick="creatorAdminAction('${a.uid}','start_review',false)">Start Review</button>`)).join('') : '<p class="text-2 small">None right now.</p>'}
+    ${submitted.length ? submitted.map(a=>appCard(a, `<button class="btn btn-primary btn-sm" onclick="creatorAdminAction(${jsArg(a.uid)},'start_review',false)">Start Review</button>`)).join('') : '<p class="text-2 small">None right now.</p>'}
   </div>
 
   <div class="card" style="padding:16px;margin-bottom:16px;">
     <h3 style="font-size:14px;margin-bottom:8px;">In Review (${inReview.length})</h3>
     ${inReview.length ? inReview.map(a=>appCard(a, `
-      <button class="btn btn-primary btn-sm" onclick="creatorAdminAction('${a.uid}','approve',false)">Approve</button>
-      <button class="btn btn-outline btn-sm" onclick="creatorAdminAction('${a.uid}','request_changes',true)">Request Changes</button>
-      <button class="btn btn-outline btn-sm" onclick="creatorAdminAction('${a.uid}','reject',true)">Reject</button>
+      <button class="btn btn-primary btn-sm" onclick="creatorAdminAction(${jsArg(a.uid)},'approve',false)">Approve</button>
+      <button class="btn btn-outline btn-sm" onclick="creatorAdminAction(${jsArg(a.uid)},'request_changes',true)">Request Changes</button>
+      <button class="btn btn-outline btn-sm" onclick="creatorAdminAction(${jsArg(a.uid)},'reject',true)">Reject</button>
     `)).join('') : '<p class="text-2 small">None right now.</p>'}
   </div>
 
@@ -2911,12 +2941,12 @@ function adminCreatorApplications(){
         <div class="text-2 small">${escapeHtml(c.category||'')} · uid: ${escapeHtml(c.id)}</div>
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
           ${c.status==='ACTIVE' ? `
-            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction('${c.id}','restrict',true)">Restrict</button>
-            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction('${c.id}','suspend',true)">Suspend</button>
-            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction('${c.id}','revoke',true)">Revoke</button>
+            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction(${jsArg(c.id)},'restrict',true)">Restrict</button>
+            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction(${jsArg(c.id)},'suspend',true)">Suspend</button>
+            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction(${jsArg(c.id)},'revoke',true)">Revoke</button>
           ` : c.status==='REVOKED' ? `<span class="text-2 small">Revoked — terminal, no actions available.</span>` : `
-            <button class="btn btn-primary btn-sm" onclick="creatorAdminAction('${c.id}','reactivate',false)">Reactivate</button>
-            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction('${c.id}','revoke',true)">Revoke</button>
+            <button class="btn btn-primary btn-sm" onclick="creatorAdminAction(${jsArg(c.id)},'reactivate',false)">Reactivate</button>
+            <button class="btn btn-outline btn-sm" onclick="creatorAdminAction(${jsArg(c.id)},'revoke',true)">Revoke</button>
           `}
         </div>
       </div>`).join('') : '<p class="text-2 small">None yet.</p>'}
@@ -3020,7 +3050,7 @@ function aoAutoRestrict(on){ aoPost('/api/creator-admin-automation',{ action:'se
 function aoLiftPause(scope){ const reason = aoReason('Reason for re-opening '+scope+'-paused listings:'); if(!reason) return; aoPost('/api/creator-admin-automation',{ action:'lift_pause', scope, reason },'Paused listings re-checked.'); }
 function aoDate(v){ try{ if(!v) return '—'; if(v._seconds) return new Date(v._seconds*1000).toLocaleString(); if(v.seconds) return new Date(v.seconds*1000).toLocaleString(); const d=new Date(v); return isNaN(d)?'—':d.toLocaleString(); }catch(e){ return '—'; } }
 function aoSelect(key, opts){
-  return `<select class="input" style="max-width:220px;" onchange="aoSetFilter('${key}',this.value)">${opts.map(o=>`<option value="${escapeHtml(o[0])}" ${ao.filter[key]===o[0]?'selected':''}>${escapeHtml(o[1])}</option>`).join('')}</select>`;
+  return `<select class="input" style="max-width:220px;" onchange="aoSetFilter(${jsArg(key)},this.value)">${opts.map(o=>`<option value="${escapeHtml(o[0])}" ${ao.filter[key]===o[0]?'selected':''}>${escapeHtml(o[1])}</option>`).join('')}</select>`;
 }
 function aoListingsHtml(){
   const list = ao.data.listings; if(!list) return '<p class="text-2 small">Loading…</p>';
@@ -3029,11 +3059,11 @@ function aoListingsHtml(){
     const v = p.latestVersion||{}, f = v.fields||p.publishedSnapshot||{};
     const st = p.status;
     const btns = st==='SUBMITTED' ? `
-      <button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction('${escapeHtml(p.id)}','approve',false)">Approve</button>
-      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction('${escapeHtml(p.id)}','request_changes',true)">Request changes</button>
-      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction('${escapeHtml(p.id)}','reject',true)">Reject</button>`
-      : (st==='PUBLISHED' ? `<button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction('${escapeHtml(p.id)}','suspend',true)">Suspend</button>`
-      : (st==='SUSPENDED'||st==='PAUSED' ? `<button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction('${escapeHtml(p.id)}','reinstate',false)">Reinstate</button>` : ''));
+      <button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction(${jsArg(p.id)},'approve',false)">Approve</button>
+      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction(${jsArg(p.id)},'request_changes',true)">Request changes</button>
+      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction(${jsArg(p.id)},'reject',true)">Reject</button>`
+      : (st==='PUBLISHED' ? `<button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction(${jsArg(p.id)},'suspend',true)">Suspend</button>`
+      : (st==='SUSPENDED'||st==='PAUSED' ? `<button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoListingAction(${jsArg(p.id)},'reinstate',false)">Reinstate</button>` : ''));
     return `<div class="card" style="padding:12px;margin-bottom:8px;">
       <div style="font-weight:700;">${escapeHtml(f.title||p.title||'Untitled')} <span class="chip" style="font-size:10px;">${escapeHtml(st||'')}</span></div>
       <div class="text-2 small">${escapeHtml(f.offeringType||'')} · ${escapeHtml(f.currency||'')} ${escapeHtml(String(f.price!=null?f.price:''))} · creator ${escapeHtml(p.creatorId||'')}</div>
@@ -3045,11 +3075,11 @@ function aoPayoutsHtml(){
   const d = ao.data.payouts; if(!d) return '<p class="text-2 small">Loading…</p>';
   const wds = d.withdrawals.map(w=>{
     const b = w.status==='pending' ? `
-      <button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction('${escapeHtml(w.id)}','approve-withdrawal')">Approve</button>
-      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction('${escapeHtml(w.id)}','reject-withdrawal')">Reject</button>`
+      <button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction(${jsArg(w.id)},'approve-withdrawal')">Approve</button>
+      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction(${jsArg(w.id)},'reject-withdrawal')">Reject</button>`
       : w.status==='approved' ? `
-      <button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction('${escapeHtml(w.id)}','pay-withdrawal-via-paystack')">Pay via Paystack</button>
-      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction('${escapeHtml(w.id)}','mark-withdrawal-paid')">Mark paid (manual)</button>` : '';
+      <button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction(${jsArg(w.id)},'pay-withdrawal-via-paystack')">Pay via Paystack</button>
+      <button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoWithdrawalAction(${jsArg(w.id)},'mark-withdrawal-paid')">Mark paid (manual)</button>` : '';
     return `<div class="card" style="padding:12px;margin-bottom:8px;">
       <div style="font-weight:700;">${cwNaira(w.amountPayable)} <span class="chip" style="font-size:10px;">${escapeHtml(w.status||'')}</span></div>
       <div class="text-2 small">Requested ${cwNaira(w.amountRequested)} · fee ${cwNaira(w.feeAmount)} · ${escapeHtml(aoDate(w.requestedAt))}</div>
@@ -3087,7 +3117,7 @@ function aoDisputesHtml(){
     <div class="text-2 small">${escapeHtml(String(d.currency||''))} ${escapeHtml(String(d.amount!=null?d.amount:''))} · ${escapeHtml(String(d.reason||'').replace(/_/g,' ').toLowerCase())} · opened ${escapeHtml(d.openedAtMs?new Date(d.openedAtMs).toLocaleString():'')}</div>
     <div class="text-2 small" style="opacity:.75;">order ${escapeHtml(d.orderId||'')} · creator ${escapeHtml(d.creatorId||'')} · buyer ${escapeHtml(d.buyerEmail||d.buyerUid||'')}</div>
     ${msgs(d)}
-    ${d.status==='OPEN'?`<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoResolveDispute('${escapeHtml(d.id)}','REFUND')">Refund buyer</button><button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoResolveDispute('${escapeHtml(d.id)}','REJECT')">Reject dispute</button></div>`
+    ${d.status==='OPEN'?`<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;"><button class="btn btn-primary btn-sm" ${ao.busy?'disabled':''} onclick="aoResolveDispute(${jsArg(d.id)},'REFUND')">Refund buyer</button><button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoResolveDispute(${jsArg(d.id)},'REJECT')">Reject dispute</button></div>`
       : (d.status==='RESOLVED_REFUND'?`<div class="small" style="margin-top:6px;color:var(--warn,#d4af37);">Refund the buyer from the Paystack dashboard (the app does not send money).</div>`:'')}
   </div>`).join('') : '<p class="text-2 small">Nothing here.</p>');
 }
@@ -3110,8 +3140,8 @@ function aoAlertsHtml(){
   const d = ao.data.alerts; if(!d) return '<p class="text-2 small">Loading…</p>';
   const s = d.settings||{};
   const open = d.alerts.filter(a=>a.status!=='RESOLVED' && a.status!=='resolved');
-  const al = open.map(a=>`<div class="card" style="padding:12px;margin-bottom:8px;"><div style="font-weight:700;">${escapeHtml(a.title||a.type||a.id)} <span class="chip" style="font-size:10px;">${escapeHtml(a.severity||a.status||'')}</span></div><div class="text-2 small">${escapeHtml(String(a.message||a.detail||'').slice(0,300))}</div><div style="margin-top:8px;"><button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoResolveAlert('${escapeHtml(a.id)}')">Mark resolved</button></div></div>`).join('') || '<p class="text-2 small">No open alerts.</p>';
-  const jobs = (s.jobs||[]).map(j=>`<button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoRunJob('${escapeHtml(j)}')">Run ${escapeHtml(j)}</button>`).join(' ');
+  const al = open.map(a=>`<div class="card" style="padding:12px;margin-bottom:8px;"><div style="font-weight:700;">${escapeHtml(a.title||a.type||a.id)} <span class="chip" style="font-size:10px;">${escapeHtml(a.severity||a.status||'')}</span></div><div class="text-2 small">${escapeHtml(String(a.message||a.detail||'').slice(0,300))}</div><div style="margin-top:8px;"><button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoResolveAlert(${jsArg(a.id)})">Mark resolved</button></div></div>`).join('') || '<p class="text-2 small">No open alerts.</p>';
+  const jobs = (s.jobs||[]).map(j=>`<button class="btn btn-outline btn-sm" ${ao.busy?'disabled':''} onclick="aoRunJob(${jsArg(j)})">Run ${escapeHtml(j)}</button>`).join(' ');
   const runs = d.runs.slice(0,10).map(r=>`<div class="text-2 small" style="padding:3px 0;">${escapeHtml(r.job||r.name||r.id)} · ${escapeHtml(r.status||'')} · ${escapeHtml(r.startedAtMs?new Date(r.startedAtMs).toLocaleString():'')}</div>`).join('') || '<p class="text-2 small">No runs yet.</p>';
   return `<div class="card" style="padding:12px;margin-bottom:12px;">
     <div class="text-2 small">Keep-alive / cron: <b>${s.cronConfigured?'configured':'NOT configured (set CRON_SECRET)'}</b></div>
@@ -3132,9 +3162,9 @@ function aoExceptionsHtml(){
     <div class="text-2 small">Order ${escapeHtml(e.orderId)} · product ${escapeHtml(e.productId||'—')} · ${aoDate(e.createdAtMs)}</div>
     <div class="text-2 small">${escapeHtml(JSON.stringify(e.details||{}))}</div>
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      <button class="btn btn-primary btn-sm" onclick="aoResolveException('${escapeHtml(e.id)}','FULFILLED_ANYWAY')">Order can proceed</button>
-      <button class="btn btn-outline btn-sm" onclick="aoResolveException('${escapeHtml(e.id)}','REFUNDED')">Being refunded</button>
-      <button class="btn btn-outline btn-sm" onclick="aoResolveException('${escapeHtml(e.id)}','CANCELLED')">Not a real problem</button>
+      <button class="btn btn-primary btn-sm" onclick="aoResolveException(${jsArg(e.id)},'FULFILLED_ANYWAY')">Order can proceed</button>
+      <button class="btn btn-outline btn-sm" onclick="aoResolveException(${jsArg(e.id)},'REFUNDED')">Being refunded</button>
+      <button class="btn btn-outline btn-sm" onclick="aoResolveException(${jsArg(e.id)},'CANCELLED')">Not a real problem</button>
     </div></div>`).join('') : '<p class="text-2 small">Nothing waiting. 🎉</p>');
 }
 function aoResolveException(id, resolution){
@@ -3151,10 +3181,10 @@ function aoRefundsHtml(){
     <div class="text-2 small">Order ${escapeHtml(r.orderId||'—')} · ${escapeHtml(r.reason||'')} · ${aoDate(r.createdAtMs)}</div>
     ${r.deduction?`<div class="small" style="color:var(--error);">Has a deduction: needs a written review before it can be paid.</div>`:''}
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      ${r.state==='REQUESTED'?`<button class="btn btn-primary btn-sm" onclick="aoRefundAct('${escapeHtml(r.id)}','approve')">Approve</button>`:''}
-      ${r.state==='AWAITING_MANUAL_STEP'?`<button class="btn btn-primary btn-sm" onclick="aoRefundManual('${escapeHtml(r.id)}')">I refunded it in Paystack</button>`:''}
-      ${r.deduction&&!r.deduction.reviewedBy?`<button class="btn btn-outline btn-sm" onclick="aoRefundDeduction('${escapeHtml(r.id)}')">Record deduction review</button>`:''}
-      ${['REQUESTED','APPROVED','AWAITING_MANUAL_STEP'].includes(r.state)?`<button class="btn btn-outline btn-sm" onclick="aoRefundAct('${escapeHtml(r.id)}','review')">Send to review</button><button class="btn btn-outline btn-sm" onclick="aoRefundAct('${escapeHtml(r.id)}','cancel')">Cancel</button>`:''}
+      ${r.state==='REQUESTED'?`<button class="btn btn-primary btn-sm" onclick="aoRefundAct(${jsArg(r.id)},'approve')">Approve</button>`:''}
+      ${r.state==='AWAITING_MANUAL_STEP'?`<button class="btn btn-primary btn-sm" onclick="aoRefundManual(${jsArg(r.id)})">I refunded it in Paystack</button>`:''}
+      ${r.deduction&&!r.deduction.reviewedBy?`<button class="btn btn-outline btn-sm" onclick="aoRefundDeduction(${jsArg(r.id)})">Record deduction review</button>`:''}
+      ${['REQUESTED','APPROVED','AWAITING_MANUAL_STEP'].includes(r.state)?`<button class="btn btn-outline btn-sm" onclick="aoRefundAct(${jsArg(r.id)},'review')">Send to review</button><button class="btn btn-outline btn-sm" onclick="aoRefundAct(${jsArg(r.id)},'cancel')">Cancel</button>`:''}
     </div></div>`).join('') : '<p class="text-2 small">No refunds in this state.</p>');
 }
 function aoRefundAct(id, action){
@@ -3176,7 +3206,7 @@ function aoFundingHtml(){
   (d.orders.length ? d.orders.map(e=>`<div class="card" style="padding:12px;margin-bottom:8px;">
     <div style="font-weight:700;">Order ${escapeHtml(e.orderId)}</div>
     <div class="text-2 small">Product ${escapeHtml(e.productId||'—')} · waiting since ${aoDate(e.createdAtMs)}</div>
-    ${d.mode==='NOVA_FUNDED'?`<button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="aoConfirmFunded('${escapeHtml(e.orderId)}')">I funded this order</button>`:`<div class="small" style="margin-top:6px;">Switch the mode to NOVA_FUNDED or CREATOR_ACCOUNT on the server, or refund the buyer through the Refunds tab.</div>`}
+    ${d.mode==='NOVA_FUNDED'?`<button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="aoConfirmFunded(${jsArg(e.orderId)})">I funded this order</button>`:`<div class="small" style="margin-top:6px;">Switch the mode to NOVA_FUNDED or CREATOR_ACCOUNT on the server, or refund the buyer through the Refunds tab.</div>`}
   </div>`).join('') : '<p class="text-2 small">No orders waiting for supplier funding.</p>');
 }
 function aoConfirmFunded(orderId){
@@ -3195,10 +3225,10 @@ function aoStationsHtml(){
     <div class="text-2 small">${escapeHtml(s.address)}, ${escapeHtml(s.city)}, ${escapeHtml(s.stateRegion||'')} · ${escapeHtml(s.openingHours)} · ${escapeHtml(s.managerName)} · ${escapeHtml(s.contactPhone)}</div>
     ${s.reviewNote?`<div class="text-2 small">Last note: ${escapeHtml(s.reviewNote)}</div>`:''}
     <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      ${['SUBMITTED','UNDER_REVIEW','SUSPENDED'].includes(s.state)?`<button class="btn btn-primary btn-sm" onclick="aoStationReview('${escapeHtml(s.id)}','APPROVED')">Approve (confirm checks)</button>`:''}
-      ${['SUBMITTED','UNDER_REVIEW'].includes(s.state)?`<button class="btn btn-outline btn-sm" onclick="aoStationReview('${escapeHtml(s.id)}','NEEDS_CHANGES',true)">Ask for changes</button>`:''}
-      ${['SUBMITTED','UNDER_REVIEW','SUSPENDED'].includes(s.state)?`<button class="btn btn-outline btn-sm" onclick="aoStationReview('${escapeHtml(s.id)}','REJECTED',true)">Reject</button>`:''}
-      ${s.state==='APPROVED'?`<button class="btn btn-outline btn-sm" onclick="aoStationReview('${escapeHtml(s.id)}','SUSPENDED',true)">Suspend</button>`:''}
+      ${['SUBMITTED','UNDER_REVIEW','SUSPENDED'].includes(s.state)?`<button class="btn btn-primary btn-sm" onclick="aoStationReview(${jsArg(s.id)},'APPROVED')">Approve (confirm checks)</button>`:''}
+      ${['SUBMITTED','UNDER_REVIEW'].includes(s.state)?`<button class="btn btn-outline btn-sm" onclick="aoStationReview(${jsArg(s.id)},'NEEDS_CHANGES',true)">Ask for changes</button>`:''}
+      ${['SUBMITTED','UNDER_REVIEW','SUSPENDED'].includes(s.state)?`<button class="btn btn-outline btn-sm" onclick="aoStationReview(${jsArg(s.id)},'REJECTED',true)">Reject</button>`:''}
+      ${s.state==='APPROVED'?`<button class="btn btn-outline btn-sm" onclick="aoStationReview(${jsArg(s.id)},'SUSPENDED',true)">Suspend</button>`:''}
     </div></div>`).join('') : '<p class="text-2 small">None in this state.</p>');
 }
 function aoStationReview(id, to, needNote){
@@ -3218,7 +3248,7 @@ function aoRidersHtml(){
   <div class="form-field"><label>Order ID</label><input id="rd_order" class="input"></div>
   <div class="form-field"><label>Rider name or ID</label><input id="rd_rider" class="input"></div>
   <button class="btn btn-primary btn-sm" onclick="aoIssueRider()">Create rider link</button>
-  ${r.link?`<div class="card" style="padding:12px;margin-top:12px;"><div class="small">Send this link to the rider (shown once):</div><input class="input" readonly style="width:100%;margin-top:6px;" value="${escapeHtml(r.link)}" onclick="this.select()"><div class="text-2 small" style="margin-top:6px;">Task ${escapeHtml(r.taskId)}</div><button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="aoRevokeRider('${escapeHtml(r.taskId)}')">Revoke this link</button></div>`:''}`;
+  ${r.link?`<div class="card" style="padding:12px;margin-top:12px;"><div class="small">Send this link to the rider (shown once):</div><input class="input" readonly style="width:100%;margin-top:6px;" value="${escapeHtml(r.link)}" onclick="this.select()"><div class="text-2 small" style="margin-top:6px;">Task ${escapeHtml(r.taskId)}</div><button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="aoRevokeRider(${jsArg(r.taskId)})">Revoke this link</button></div>`:''}`;
 }
 async function aoIssueRider(){
   const orderId = ($('#rd_order').value||'').trim(), riderId = ($('#rd_rider').value||'').trim();
@@ -3235,7 +3265,7 @@ function aoRevokeRider(taskId){ if(!window.confirm('Revoke this rider link?')) r
 
 function adminCreatorOps(){
   if(!ao.data[ao.sub] && !ao.loading) aoLoad(false);
-  const t = (id,l)=>`<button class="chip ${ao.sub===id?'active':''}" onclick="aoSetSub('${id}')">${l}</button>`;
+  const t = (id,l)=>`<button class="chip ${ao.sub===id?'active':''}" onclick="aoSetSub(${jsArg(id)})">${l}</button>`;
   const body = ao.sub==='listings'?aoListingsHtml():ao.sub==='payouts'?aoPayoutsHtml():ao.sub==='orders'?aoOrdersHtml():ao.sub==='disputes'?aoDisputesHtml():ao.sub==='reconcile'?aoReconcileHtml():ao.sub==='exceptions'?aoExceptionsHtml():ao.sub==='refunds'?aoRefundsHtml():ao.sub==='funding'?aoFundingHtml():ao.sub==='stations'?aoStationsHtml():ao.sub==='riders'?aoRidersHtml():aoAlertsHtml();
   return `<div class="admin-topbar"><h2>Creator Ops</h2><button class="btn btn-outline btn-sm" onclick="aoLoad(true)">Refresh</button></div>
   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px;">${t('listings','Listing review')}${t('payouts','Payouts')}${t('orders','Orders & SLA')}${t('disputes','Disputes')}${t('reconcile','Reconciliation')}${t('exceptions','Order problems')}${t('refunds','Refunds')}${t('funding','Supplier funding')}${t('stations','Pickup stations')}${t('riders','Rider links')}${t('alerts','Alerts & automation')}</div>
@@ -3267,13 +3297,13 @@ function affiliateWithdrawalCardHtml(w, affiliates){
       </div>
       ${w.status==='pending' ? `
         <div class="flex gap-8 mt-8">
-          <button class="btn btn-primary btn-sm" onclick="adminApproveWithdrawal('${w.id}')">Approve</button>
-          <button class="btn btn-danger btn-sm" onclick="adminRejectWithdrawal('${w.id}')">Reject</button>
+          <button class="btn btn-primary btn-sm" onclick="adminApproveWithdrawal(${jsArg(w.id)})">Approve</button>
+          <button class="btn btn-danger btn-sm" onclick="adminRejectWithdrawal(${jsArg(w.id)})">Reject</button>
         </div>` : ''}
       ${w.status==='approved' ? `
         <div class="flex gap-8 mt-8">
-          <button class="btn btn-primary btn-sm" onclick="adminPayWithdrawalViaPaystack('${w.id}')">Pay Automatically (Paystack)</button>
-          <button class="btn btn-outline btn-sm" onclick="adminMarkWithdrawalPaid('${w.id}')">Mark Paid (I sent it manually)</button>
+          <button class="btn btn-primary btn-sm" onclick="adminPayWithdrawalViaPaystack(${jsArg(w.id)})">Pay Automatically (Paystack)</button>
+          <button class="btn btn-outline btn-sm" onclick="adminMarkWithdrawalPaid(${jsArg(w.id)})">Mark Paid (I sent it manually)</button>
         </div>
         <p class="small text-2" style="margin-top:6px;">"Pay Automatically" only works once Paystack Transfers is enabled on your account (Paystack dashboard → Settings → Preferences → enable Transfers, needs business verification). Until then, use "Mark Paid" after sending the transfer yourself.</p>` : ''}
       ${w.note ? `<p class="small text-2" style="margin-top:6px;">Note: ${escapeHtml(w.note)}</p>` : ''}
@@ -3383,3 +3413,112 @@ function adminLogs(){
     </div>`;
 }
 function clearLogs(){ lsSet(LS_KEYS.activityLog, []); renderAdminTab(); }
+
+
+/* ============================================================
+   Admin-only helpers. These used to sit in the public files js/state.js and
+   js/support.js, so anyone could read them; they now arrive only with this
+   console, after the server has checked the admin sign-in.
+   ============================================================ */
+// The admin console's supplier tools use the same server helper as checkout.
+function cjBackendUrl(){ return novaServerApiBase(); }
+function cjApiPost(path, body, timeoutMs){ return novaApiPost(path, body, timeoutMs); }
+
+function isPermissionError(e){
+  const msg = (e && (e.code||e.message||'')).toString().toLowerCase();
+  return msg.includes('permission-denied') || msg.includes('insufficient');
+}
+function explainCloudError(e){
+  if(isPermissionError(e)) return 'Firestore rejected this write (permission-denied). This almost always means your security rules\' admin email doesn\'t match the email you\'re signed in with, or the rules haven\'t been published yet.';
+  return 'Could not reach the cloud database — check your data connection.';
+}
+
+async function pushProductsToCloud(){
+  if(!window.__fb) return false;
+  const { fbDb, doc, setDoc } = window.__fb;
+  try{
+    // BUGFIX ("edits disappear after a while"): every one of these
+    // Firestore calls used to have no timeout — see withTimeout()'s
+    // comment further down this file for the original case this pattern
+    // fixed (signup hanging forever). On a slow/flaky mobile connection a
+    // save could sit "in flight" far longer than the admin waits around
+    // for, and if the tab/app got backgrounded or killed before it truly
+    // finished, the edit was silently lost even though a "Saved" state
+    // may have already been assumed. Bounding every push/pull to a fixed
+    // window means a failure is reported honestly and promptly instead of
+    // leaving the admin thinking something saved when it didn't.
+    // Safety: never write the shopper copy (no supplier data) over the full catalogue.
+    if(window.NovaPublic && DB.legacyProducts.some(p => window.NovaPublic.isPublicCopy(p))){
+      throw new Error('The full catalogue has not loaded on this device yet. Reload the admin page while signed in, then save again.');
+    }
+    // novaWriteCatalog (js/state.js) splits a big list across storage pages.
+    await novaWriteCatalog("products", DB.legacyProducts);
+    // Publish the shopper-safe copy straight away (the server also republishes it).
+    if(window.NovaPublic){
+      try{
+        await novaWriteCatalog("publicProducts", window.NovaPublic.toPublicCatalog(DB.legacyProducts), { updatedAt: new Date().toISOString(), source: 'admin' });
+      }catch(e){ console.warn('Public catalogue publish failed (the server will retry):', e && e.message); }
+    }
+    await withTimeout(setDoc(doc(fbDb, "catalog", "categories"), { list: DB.categories }), 20000, 'Saving categories timed out — check your connection and try again.');
+    setCloudStatus(true);
+    return true;
+  }catch(e){
+    setCloudStatus(false, e);
+    console.warn("Cloud push failed", e);
+    toast('⚠️ Cloud save failed — ' + explainCloudError(e), 'error');
+    return false;
+  }
+}
+
+// Everything else an admin edits (branding, currency, hero/about text,
+// social links, services, feed posts, team, FAQs, NOVA settings) lives in
+// one shared "settings" document so it syncs across every device the same
+// way products already do.
+async function pushSettingsToCloud(){
+  if(!window.__fb) return false;
+  const { fbDb, doc, setDoc } = window.__fb;
+  try{
+    await withTimeout(setDoc(doc(fbDb, "catalog", "settings"), {
+      content: DB.content, services: DB.services, feed: DB.feed,
+      management: DB.management, faqs: DB.faqs, suppliers: DB.suppliers,
+    }), 20000, 'Saving settings timed out — check your connection and try again.');
+    // Publish the shopper copy too, so changes appear even while the server sleeps.
+    if(window.NovaPublic){
+      try{
+        const pub = window.NovaPublic.toPublicSettings({ content: DB.content, services: DB.services, feed: DB.feed, management: DB.management, faqs: DB.faqs });
+        delete pub._public;
+        await withTimeout(setDoc(doc(fbDb, "catalog", "publicSettings"), { ...pub, updatedAt: new Date().toISOString(), source: 'admin' }), 20000, 'Publishing settings timed out.');
+      }catch(e){ console.warn('Public settings publish failed (the server will retry)', e); }
+    }
+    setCloudStatus(true);
+    return true;
+  }catch(e){
+    setCloudStatus(false, e);
+    console.warn("Settings push failed", e);
+    toast('⚠️ Cloud save failed — ' + explainCloudError(e), 'error');
+    return false;
+  }
+}
+
+async function deleteReviewFromCloud(id){
+  if(!window.__fb) return;
+  const { fbDb, doc, deleteDoc } = window.__fb;
+  try{
+    await withTimeout(deleteDoc(doc(fbDb, "reviews", id)), 15000, 'Deleting review timed out.');
+    setCloudStatus(true);
+  }catch(e){
+    setCloudStatus(false, e);
+    toast('⚠️ Could not delete review from cloud — ' + explainCloudError(e), 'error');
+  }
+}
+
+async function notifyNewFeedPost(post){
+  if(!window.__fb) return;
+  const { fbDb, doc, setDoc } = window.__fb;
+  try{
+    await setDoc(doc(fbDb, "feedNotify", post.id), {
+      postId: post.id, title: post.title, body: (post.body||'').slice(0,140),
+      coverUrl: post.coverUrl||'', at: new Date().toISOString(),
+    });
+  }catch(e){ console.warn('Notify trigger failed', e); }
+}

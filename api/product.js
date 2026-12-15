@@ -2,6 +2,7 @@ const {
   SITE_URL, APP_NAME, FALLBACK_IMAGE, FALLBACK_DESCRIPTION,
   getCatalogDoc, firstParagraph, ogImage, renderRedirectPage,
 } = require('./_shared');
+const { toPublicProduct } = require('../js/public-view');
 
 module.exports = async (req, res) => {
   const id = String(req.query.id || '');
@@ -18,7 +19,9 @@ module.exports = async (req, res) => {
     const catalog = await getCatalogDoc('products');
     catalogRead = !!(catalog && Array.isArray(catalog.list));
     const list = catalog && Array.isArray(catalog.list) ? catalog.list : [];
-    const product = list.find(p => p && String(p.id) === id) || list.find(p => p && String(p.shareId || '') === id);
+    const fullProduct = list.find(p => p && String(p.id) === id) || list.find(p => p && String(p.shareId || '') === id);
+    // Crawler-facing text comes from the shopper-safe copy (no supplier wording).
+    const product = fullProduct && String(fullProduct.status || '').toLowerCase() !== 'draft' ? toPublicProduct(fullProduct) : null;
     if (product) {
       found = true;
       destinationProductId = String(product.shareId || product.id);

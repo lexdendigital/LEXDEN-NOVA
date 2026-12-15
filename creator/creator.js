@@ -48,7 +48,7 @@ function cuCardHtml(){
     <textarea class="input" rows="3" maxlength="500" placeholder="e.g. New batch arrives Friday" oninput="cu.text=this.value">${escapeHtml(cu.text)}</textarea>
     ${cu.err?`<div class="small" style="color:var(--error);margin-top:6px;">⚠️ ${escapeHtml(cu.err)}</div>`:''}
     <button class="btn btn-primary btn-sm" style="margin-top:8px;" ${cu.busy?'disabled':''} onclick="cuPost()">${cu.busy?'Posting…':'Post update'}</button>
-    ${list.filter(u=>u.state!=='DELETED').map(u=>`<div style="padding:8px 0;border-top:1px solid var(--border);margin-top:8px;"><div style="white-space:pre-wrap;">${escapeHtml(u.text)}</div><div class="text-2 small">${escapeHtml(new Date(u.createdAtMs).toLocaleDateString())}${u.state==='HIDDEN'?' · hidden by NOVA':''} · <a href="#" onclick="cuDelete('${escapeHtml(u.id)}');return false;">Delete</a></div></div>`).join('')}
+    ${list.filter(u=>u.state!=='DELETED').map(u=>`<div style="padding:8px 0;border-top:1px solid var(--border);margin-top:8px;"><div style="white-space:pre-wrap;">${escapeHtml(u.text)}</div><div class="text-2 small">${escapeHtml(new Date(u.createdAtMs).toLocaleDateString())}${u.state==='HIDDEN'?' · hidden by NOVA':''} · <a href="#" onclick="cuDelete(${jsArg(u.id)});return false;">Delete</a></div></div>`).join('')}
   </div>`;
 }
 function creatorMoreTab(){
@@ -230,7 +230,7 @@ const cwStatusColor = s => ({PUBLISHED:'#2ee6a6',APPROVED:'#2ee6a6',SUBMITTED:'v
 
 window.__resetCreatorWorkspace = function(){ cp = { list:null, loading:false, error:'', form:null, busy:false, formError:'', info:'' }; co = { list:null, loading:false, error:'', shipFor:null, busy:false }; cm = { payout:undefined, wds:null, banks:null, loading:false, error:'', busy:false, cj:undefined, resolved:null }; creatorHome = { data:null, summary:'', loading:false, error:null, aiText:'', aiNote:'', aiBusy:false, aiError:'', question:'', checklist:null, uid:null }; window.__libraryCache = null; window.__myShipments = null; window.__myDisputes = null; cx = { profile:null, policies:null, notes:null, disputes:null, loading:false, error:'', info:'', busy:false, form:null }; ce = { data:null, loading:false, error:'' }; ci = { items:null, loading:false, error:'', busy:false, view:'items', history:null, historyFor:null, preview:null, channels:null, info:'' }; cu = { list:null, text:'', busy:false, err:'', loading:false }; cpView = 'listings'; creatorTab = 'home'; };
 function creatorTabBar(){
-  const t = (id,label)=>`<button class="chip ${creatorTab===id?'active':''}" style="flex:1;justify-content:center;" onclick="setCreatorTab('${id}')">${label}</button>`;
+  const t = (id,label)=>`<button class="chip ${creatorTab===id?'active':''}" style="flex:1;justify-content:center;" onclick="setCreatorTab(${jsArg(id)})">${label}</button>`;
   return `<div style="display:flex;gap:6px;margin-bottom:14px;">${t('home','🏠 Home')}${t('products','📦 Products')}${t('orders','🚚 Orders')}${t('store','🏪 Store')}${t('earnings','💰 Earnings')}</div>`;
 }
 
@@ -340,8 +340,8 @@ async function cpUploadFile(input){
   reader.readAsDataURL(file);
 }
 function cpField(label, html, hint){ return `<div class="form-field"><label>${label}</label>${html}${hint?`<div class="text-2 small" style="margin-top:3px;">${hint}</div>`:''}</div>`; }
-function cpText(k, ph, type){ const v = cp.form.f[k]; return `<input type="${type||'text'}" value="${escapeHtml(v===undefined?'':v)}" placeholder="${escapeHtml(ph||'')}" oninput="${type==='number'?`cpSetNum('${k}',this.value)`:`cpSet('${k}',this.value)`}">`; }
-function cpArea(k, ph, rows){ return `<textarea rows="${rows||4}" placeholder="${escapeHtml(ph||'')}" oninput="cpSet('${k}',this.value)" style="width:100%;">${escapeHtml(cp.form.f[k]||'')}</textarea>`; }
+function cpText(k, ph, type){ const v = cp.form.f[k]; return `<input type="${type||'text'}" value="${escapeHtml(v===undefined?'':v)}" placeholder="${escapeHtml(ph||'')}" oninput="${type==='number'?`cpSetNum(${jsArg(k)},this.value)`:`cpSet(${jsArg(k)},this.value)`}">`; }
+function cpArea(k, ph, rows){ return `<textarea rows="${rows||4}" placeholder="${escapeHtml(ph||'')}" oninput="cpSet(${jsArg(k)},this.value)" style="width:100%;">${escapeHtml(cp.form.f[k]||'')}</textarea>`; }
 function creatorProductForm(){
   const F = cp.form, f = F.f, t = f.offeringType;
   const cats = (DB.categories||[]).filter(c=>c.id!=='all');
@@ -402,10 +402,10 @@ function creatorListingsTab(){
       <div class="text-2 small">${escapeHtml((CW_TYPES.find(x=>x[0]===p.offeringType)||[0,p.offeringType||''])[1])}${snap.price?` · ${cwNaira(snap.price)}`:''}</div>
       ${reason?`<div class="small" style="margin-top:6px;color:var(--warn,#d4af37);">${escapeHtml(reason)}</div>`:''}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-        ${['DRAFT','CHANGES_REQUESTED','REJECTED','PUBLISHED','PAUSED'].includes(p.status)?`<button class="btn btn-outline btn-sm" onclick="cpEdit('${escapeHtml(p.id)}')">Edit</button>`:''}
-        ${p.status==='PUBLISHED'?`<button class="btn btn-outline btn-sm" onclick="cpProductAction('${escapeHtml(p.id)}','pause')">Pause</button>`:''}
-        ${p.status==='PAUSED'?`<button class="btn btn-primary btn-sm" onclick="cpProductAction('${escapeHtml(p.id)}','resume')">Resume</button>`:''}
-        ${['PUBLISHED','PAUSED'].includes(p.status)?`<button class="btn btn-outline btn-sm" onclick="cpProductAction('${escapeHtml(p.id)}','archive')">Archive</button>`:''}
+        ${['DRAFT','CHANGES_REQUESTED','REJECTED','PUBLISHED','PAUSED'].includes(p.status)?`<button class="btn btn-outline btn-sm" onclick="cpEdit(${jsArg(p.id)})">Edit</button>`:''}
+        ${p.status==='PUBLISHED'?`<button class="btn btn-outline btn-sm" onclick="cpProductAction(${jsArg(p.id)},'pause')">Pause</button>`:''}
+        ${p.status==='PAUSED'?`<button class="btn btn-primary btn-sm" onclick="cpProductAction(${jsArg(p.id)},'resume')">Resume</button>`:''}
+        ${['PUBLISHED','PAUSED'].includes(p.status)?`<button class="btn btn-outline btn-sm" onclick="cpProductAction(${jsArg(p.id)},'archive')">Archive</button>`:''}
       </div></div>`;
   }).join('');
   return `<button class="btn btn-primary btn-block" style="margin-bottom:12px;" onclick="cpNew()">+ Add a listing</button>
@@ -531,23 +531,23 @@ function cshCardHtml(){
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;"><button class="btn btn-outline btn-sm" ${dis||!c.locationId?'disabled':''} onclick="cshImport()">Find my Shopify items</button>${s.syncAvailable?`<button class="btn btn-outline btn-sm" ${dis||!c.locationId?'disabled':''} onclick="cshSync()">Sync now</button>`:''}<button class="btn btn-outline btn-sm" ${dis} onclick="cshDisconnect()">Disconnect</button></div>
       ${s.syncAvailable?'':'<div class="text-2 small">Automatic sync is not switched on yet. You can connect and match items now.</div>'}
       ${mine.map(l=>{ const att = l.attention==='NEEDS_RECOUNT'?'Needs a recount: count the real stock, then switch sync on again.':l.attention==='OVERSOLD'?`Oversold by ${l.oversoldBy||'?'} unit(s): Shopify sold more than NOVA had.`:'';
-        return `<div class="card" style="padding:10px;margin-top:6px;"><strong>${escapeHtml(l.title||l.externalId)}</strong><div class="text-2 small">${escapeHtml(l.mappingStatus)}${l.syncEnabled?' · syncing':''}</div>${att?`<div class="small" style="color:var(--error);">${escapeHtml(att)}</div>`:''}${l.mappingStatus==='MAPPED' && s.syncAvailable && (!l.syncEnabled || att) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"><button class="btn btn-outline btn-sm" ${dis} onclick="cshEnable('${escapeHtml(l.id)}','NOVA')">Start: NOVA number wins</button><button class="btn btn-outline btn-sm" ${dis} onclick="cshEnable('${escapeHtml(l.id)}','CHANNEL')">Start: Shopify number wins</button></div>`:''}</div>`; }).join('')}`;
+        return `<div class="card" style="padding:10px;margin-top:6px;"><strong>${escapeHtml(l.title||l.externalId)}</strong><div class="text-2 small">${escapeHtml(l.mappingStatus)}${l.syncEnabled?' · syncing':''}</div>${att?`<div class="small" style="color:var(--error);">${escapeHtml(att)}</div>`:''}${l.mappingStatus==='MAPPED' && s.syncAvailable && (!l.syncEnabled || att) ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"><button class="btn btn-outline btn-sm" ${dis} onclick="cshEnable(${jsArg(l.id)},'NOVA')">Start: NOVA number wins</button><button class="btn btn-outline btn-sm" ${dis} onclick="cshEnable(${jsArg(l.id)},'CHANNEL')">Start: Shopify number wins</button></div>`:''}</div>`; }).join('')}`;
   }
   return `<div class="card" style="padding:14px;margin-bottom:8px;"><strong>Shopify</strong>${flash}<div style="margin-top:6px;">${inner}</div></div>`;
 }
 function creatorInventoryHub(){
   if(!ci.items && !ci.error){ ciLoad(); return '<div class="text-2 small" style="padding:20px;text-align:center;">Loading your stock…</div>'; }
-  const tabs = ['items','import','channels'].map(v=>`<button class="chip ${ci.view===v?'active':''}" onclick="ci.view='${v}';${v==='channels'?'ciLoadChannels();':''}render();">${{items:'Stock',import:'Import CSV',channels:'Other channels'}[v]}</button>`).join(' ');
+  const tabs = ['items','import','channels'].map(v=>`<button class="chip ${ci.view===v?'active':''}" onclick="ci.view=${jsArg(v)};${v==='channels'?'ciLoadChannels();':''}render();">${{items:'Stock',import:'Import CSV',channels:'Other channels'}[v]}</button>`).join(' ');
   const msg = (ci.error?`<div class="small" style="color:var(--error);margin-bottom:8px;">⚠️ ${escapeHtml(ci.error)}</div>`:'') + (ci.info?`<div class="small" style="color:#2ee6a6;margin-bottom:8px;">✓ ${escapeHtml(ci.info)}</div>`:'');
   let body = '';
   if(ci.view==='items'){
     const chip = st => ({OK:['In stock','#2ee6a6'],LOW:['Low','var(--warn,#d4af37)'],OUT_OF_STOCK:['Out of stock','var(--error)']}[st]||['',''] );
-    body = (ci.items||[]).map(it=>{ const c = chip(it.status); const b = (t,l)=>`<button class="btn btn-outline btn-sm" ${ci.busy?'disabled':''} onclick="ciPrompt('${escapeHtml(it.id)}','${t}')">${l}</button>`;
+    body = (ci.items||[]).map(it=>{ const c = chip(it.status); const b = (t,l)=>`<button class="btn btn-outline btn-sm" ${ci.busy?'disabled':''} onclick="ciPrompt(${jsArg(it.id)},${jsArg(t)})">${l}</button>`;
       return `<div class="card" style="padding:12px;margin-bottom:8px;">
       <div style="display:flex;justify-content:space-between;gap:8px;"><strong>${escapeHtml(it.productTitle||it.productId)}</strong><span class="chip" style="font-size:10px;background:${c[1]};color:#111;">${c[0]}</span></div>
       <div class="text-2 small">${escapeHtml(it.variantKey==='default'?'':it.variantKey+' · ')}${escapeHtml(it.locationId==='main'?'Main stock':it.locationId)}${it.sku?' · SKU '+escapeHtml(it.sku):''}</div>
       <div style="display:flex;gap:14px;margin:8px 0;flex-wrap:wrap;"><div><div style="font-size:22px;font-weight:800;">${it.availableToSell}</div><div class="text-2 small">available to sell</div></div><div><div style="font-size:16px;">${it.onHand}</div><div class="text-2 small">on hand</div></div><div><div style="font-size:16px;">${it.reserved}</div><div class="text-2 small">reserved</div></div>${it.unavailable?`<div><div style="font-size:16px;">${it.unavailable}</div><div class="text-2 small">unavailable</div></div>`:''}${it.safetyStock?`<div><div style="font-size:16px;">${it.safetyStock}</div><div class="text-2 small">safety stock</div></div>`:''}</div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">${b('EXTERNAL_SALE','Sold elsewhere')}${b('RESTOCK','Add stock')}${b('COUNT_CORRECTION','Recount')}${b('MARK_UNAVAILABLE','Damaged / lost')}${it.unavailable?b('RESTORE_AVAILABLE','Usable again'):''}${b('RETURN_TO_STOCK','Returned item')}<button class="btn btn-outline btn-sm" onclick="ciSafety('${escapeHtml(it.id)}')">Safety stock</button><button class="btn btn-outline btn-sm" onclick="ciShowHistory('${escapeHtml(it.id)}')">History</button></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">${b('EXTERNAL_SALE','Sold elsewhere')}${b('RESTOCK','Add stock')}${b('COUNT_CORRECTION','Recount')}${b('MARK_UNAVAILABLE','Damaged / lost')}${it.unavailable?b('RESTORE_AVAILABLE','Usable again'):''}${b('RETURN_TO_STOCK','Returned item')}<button class="btn btn-outline btn-sm" onclick="ciSafety(${jsArg(it.id)})">Safety stock</button><button class="btn btn-outline btn-sm" onclick="ciShowHistory(${jsArg(it.id)})">History</button></div>
       ${ci.historyFor===it.id ? (ci.history ? (ci.history.length ? `<div style="margin-top:8px;border-top:1px solid var(--border,#2a2a2a);padding-top:6px;">${ci.history.slice(0,15).map(m=>`<div class="text-2 small">${escapeHtml(new Date(m.atMs).toLocaleString())} · ${escapeHtml(m.type)}${m.quantity!=null?' '+m.quantity:''} · ${m.before.availableToSell}→${m.after.availableToSell} · ${escapeHtml(m.channel||'')}</div>`).join('')}</div>` : '<div class="text-2 small" style="margin-top:6px;">No changes yet.</div>') : '<div class="text-2 small">Loading…</div>') : ''}
     </div>`; }).join('') || '<div class="card" style="padding:18px;text-align:center;"><div class="text-2 small">No stock-tracked listings yet. Published physical listings you ship yourself appear here. Listings from CJ, digital files and services do not use unit stock.</div></div>';
     body += '<div class="text-2 small" style="margin-top:8px;">These numbers are the single source of truth for what buyers can order. Changing stock never needs a new review.</div>';
@@ -605,12 +605,12 @@ function creatorOrdersTab(){
       <div class="text-2 small" style="margin-top:6px;">Ship to: <strong>${escapeHtml(d.name||'')}</strong> · ${escapeHtml(d.phone||'')}<br>${escapeHtml([d.address,d.city,d.state,d.country].filter(Boolean).join(', '))}</div>
       ${f.fulfillmentMode==='CJ_DROPSHIP'?'<div class="small text-2" style="margin-top:4px;">Dropship order — handled through your CJ account.</div>':''}
       ${f.carrier?`<div class="text-2 small">Shipped via ${escapeHtml(f.carrier)} ${escapeHtml(f.trackingNumber||'')}</div>`:''}
-      ${co.shipFor===f.id ? `<div style="margin-top:8px;"><input id="coCarrier" placeholder="Carrier (e.g. GIG Logistics, DHL)" style="width:100%;margin-bottom:6px;"><input id="coTrack" placeholder="Tracking number" style="width:100%;margin-bottom:6px;"><input id="coUrl" placeholder="Tracking link (optional)" style="width:100%;margin-bottom:6px;"><div style="display:flex;gap:6px;"><button class="btn btn-primary btn-sm" ${co.busy?'disabled':''} onclick="coShip('${escapeHtml(f.id)}')">Confirm shipped</button><button class="btn btn-outline btn-sm" onclick="co.shipFor=null;render();">Cancel</button></div></div>` : `
+      ${co.shipFor===f.id ? `<div style="margin-top:8px;"><input id="coCarrier" placeholder="Carrier (e.g. GIG Logistics, DHL)" style="width:100%;margin-bottom:6px;"><input id="coTrack" placeholder="Tracking number" style="width:100%;margin-bottom:6px;"><input id="coUrl" placeholder="Tracking link (optional)" style="width:100%;margin-bottom:6px;"><div style="display:flex;gap:6px;"><button class="btn btn-primary btn-sm" ${co.busy?'disabled':''} onclick="coShip(${jsArg(f.id)})">Confirm shipped</button><button class="btn btn-outline btn-sm" onclick="co.shipFor=null;render();">Cancel</button></div></div>` : `
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
-        ${f.status==='PENDING' && !f.acknowledgedAtMs ?`<button class="btn btn-outline btn-sm" onclick="coAction('${escapeHtml(f.id)}','acknowledge')">I've seen it</button>`:''}
-        ${f.status==='PENDING'?`<button class="btn btn-outline btn-sm" onclick="coAction('${escapeHtml(f.id)}','mark_packed')">Mark packed</button>`:''}
-        ${open?`<button class="btn btn-primary btn-sm" onclick="co.shipFor='${escapeHtml(f.id)}';render();">Mark shipped</button>`:''}
-        ${open?`<button class="btn btn-outline btn-sm" onclick="coCancel('${escapeHtml(f.id)}')">Cancel</button>`:''}
+        ${f.status==='PENDING' && !f.acknowledgedAtMs ?`<button class="btn btn-outline btn-sm" onclick="coAction(${jsArg(f.id)},'acknowledge')">I've seen it</button>`:''}
+        ${f.status==='PENDING'?`<button class="btn btn-outline btn-sm" onclick="coAction(${jsArg(f.id)},'mark_packed')">Mark packed</button>`:''}
+        ${open?`<button class="btn btn-primary btn-sm" onclick="co.shipFor=${jsArg(f.id)};render();">Mark shipped</button>`:''}
+        ${open?`<button class="btn btn-outline btn-sm" onclick="coCancel(${jsArg(f.id)})">Cancel</button>`:''}
       </div>`}
     </div>`;
   }).join('');
@@ -623,7 +623,7 @@ async function cmLoad(force){
   cm.loading = true; cm.error = '';
   try{
     const [p, w] = await Promise.all([capi('/api/creator-payout-account'), capi('/api/creator-withdraw')]);
-    cm.payout = p.payoutAccount || null; cm.wds = w.withdrawals || [];
+    cm.payout = p.payoutAccount || null; cm.holdUntil = p.payoutChangeHoldUntil || null; cm.wds = w.withdrawals || [];
     try{ cm.cj = await capi('/api/creator-supplier-connection'); }catch(e){ cm.cj = null; }
   }catch(e){ cm.error = creatorErrText(e); }
   cm.loading = false; render();
@@ -640,7 +640,7 @@ async function cmSavePayout(){
   const bank = (cm.banks||[]).find(b=>b.code===bankCode);
   if(!bankCode || !/^\d{10}$/.test(num)){ toast('Choose your bank and enter your 10-digit account number','error'); return; }
   cm.busy = true; render();
-  try{ const r = await capi('/api/creator-payout-account', { bankCode, bankName: bank?bank.name:'', accountNumber: num }); cm.payout = r.payoutAccount; cm.editPayout = false; toast('Verified: '+r.payoutAccount.accountName,'success'); }
+  try{ const r = await capi('/api/creator-payout-account', { bankCode, bankName: bank?bank.name:'', accountNumber: num }); cm.payout = r.payoutAccount; cm.holdUntil = r.payoutChangeHoldUntil || null; cm.editPayout = false; toast(cm.holdUntil ? 'Verified: '+r.payoutAccount.accountName+'. Withdrawals are paused for 48 hours for your safety.' : 'Verified: '+r.payoutAccount.accountName,'success'); }
   catch(e){ toast(creatorErrText(e),'error'); }
   cm.busy = false; render();
 }
@@ -700,13 +700,14 @@ function creatorMoneyTab(){
   const editing = !cm.payout || cm.editPayout;
   if(editing) cmLoadBanks();
   const payoutBox = editing ? `<div class="card" style="padding:14px;margin-bottom:12px;"><strong>Payout account</strong>
-      <div class="text-2 small" style="margin:4px 0 8px;">Your name is verified with Paystack. Money is only ever sent to this account.</div>
+      <div class="text-2 small" style="margin:4px 0 8px;">Your name is verified with Paystack. Money is only ever sent to this account.${cm.payout?' For your safety, changing it needs a sign-in from the last 10 minutes and pauses withdrawals for 48 hours.':''}</div>
       <div style="margin-bottom:8px;">${customSelect('cmBank', '', (cm.banks||[]).map(b=>({value:b.code,label:b.name})), cm.banks?'Choose your bank…':'Loading banks…')}</div>
       <input id="cmAcct" inputmode="numeric" maxlength="10" placeholder="10-digit account number" style="width:100%;margin-bottom:8px;">
       <div style="display:flex;gap:6px;"><button class="btn btn-primary" ${cm.busy?'disabled':''} onclick="cmSavePayout()">${cm.busy?'Verifying…':'Verify & save'}</button>${cm.payout?'<button class="btn btn-outline" onclick="cm.editPayout=false;render();">Cancel</button>':''}</div></div>`
     : `<div class="card" style="padding:14px;margin-bottom:12px;"><div style="display:flex;justify-content:space-between;"><strong>Payout account</strong><a href="#" onclick="event.preventDefault();cm.editPayout=true;render();" style="color:var(--accent);font-size:13px;">Change</a></div>
       <div style="margin-top:6px;">${escapeHtml(cm.payout.accountName||'')}</div><div class="text-2 small">${escapeHtml(cm.payout.bankName||'')} · ****${escapeHtml(String(cm.payout.accountNumber||'').slice(-4))}</div></div>`;
-  const wd = cm.payout ? `<div class="card" style="padding:14px;margin-bottom:12px;"><strong>Withdraw</strong>
+  const holdNote = cm.holdUntil && new Date(cm.holdUntil) > new Date() ? `<div class="text-2 small" style="margin:4px 0 0;">Your payout account was changed recently. Withdrawals open again on ${escapeHtml(new Date(cm.holdUntil).toLocaleString('en-GB',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'}))}.</div>` : '';
+  const wd = cm.payout ? `<div class="card" style="padding:14px;margin-bottom:12px;"><strong>Withdraw</strong>${holdNote}
       <div class="text-2 small" style="margin:4px 0 8px;">Available: ${bal==null?'…':cwNaira(bal)} · minimum ₦5,000 · one request per 7 days · ${cx.policies && cx.policies.withdrawalFeePct!=null ? 'withdrawal fee '+escapeHtml(String(cx.policies.withdrawalFeePct))+'% (shown again before you confirm)' : 'withdrawal fee shown before you confirm'}</div>
       <div style="display:flex;gap:6px;"><input id="cmAmt" type="number" inputmode="decimal" placeholder="Amount in ₦" style="flex:1;"><button class="btn btn-primary" ${cm.busy?'disabled':''} onclick="cmWithdraw()">Request</button></div></div>` : '<div class="text-2 small" style="margin-bottom:12px;">Add a payout account to withdraw your earnings.</div>';
   const history = cm.wds.length ? cm.wds.map(w=>`<div class="list-row"><span class="left">${cwNaira(w.amountRequested)} <span class="text-2 small" style="margin-left:6px;">pay ${cwNaira(w.amountPayable)}</span></span><span class="chip" style="font-size:10px;">${escapeHtml(w.status)}</span></div>`).join('') : '<div class="text-2 small" style="padding:10px 0;">No withdrawals yet.</div>';
@@ -797,9 +798,9 @@ function creatorHomeTab(){
         <div style="display:flex;justify-content:space-between;gap:8px;"><strong>${escapeHtml(l.title||l.productId)}</strong><span class="text-2 small">${Number(l.score)||0}%</span></div>
         <div class="text-2 small" style="margin:4px 0 8px;">${l.todo.map(t=>'• '+escapeHtml(t)).join('<br>')}</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="chip" ${creatorHome.aiBusy?'disabled':''} onclick="creatorAiCall({action:'suggest_title',productId:'${escapeHtml(l.productId)}'})">✨ Better titles</button>
-          <button class="chip" ${creatorHome.aiBusy?'disabled':''} onclick="creatorAiCall({action:'suggest_description',productId:'${escapeHtml(l.productId)}'})">✨ Rewrite description</button>
-          <button class="chip" ${creatorHome.aiBusy?'disabled':''} onclick="creatorAiCall({action:'suggest_caption',productId:'${escapeHtml(l.productId)}'})">📣 Captions</button>
+          <button class="chip" ${creatorHome.aiBusy?'disabled':''} onclick="creatorAiCall({action:'suggest_title',productId:${jsArg(l.productId)}})">✨ Better titles</button>
+          <button class="chip" ${creatorHome.aiBusy?'disabled':''} onclick="creatorAiCall({action:'suggest_description',productId:${jsArg(l.productId)}})">✨ Rewrite description</button>
+          <button class="chip" ${creatorHome.aiBusy?'disabled':''} onclick="creatorAiCall({action:'suggest_caption',productId:${jsArg(l.productId)}})">📣 Captions</button>
         </div></div>`).join('')
     : '<div class="text-2 small" style="padding:12px 0;">Your published listings look complete. Nice work.</div>';
   const out = creatorHome.checklist

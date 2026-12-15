@@ -11,17 +11,20 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
-  PAGES_BASE, APP_NAME, GENERATOR_MARKER, FIRESTORE_URL, firestoreValue,
+  PAGES_BASE, APP_NAME, GENERATOR_MARKER, FIRESTORE_DOCS, firestoreValue,
   escapeHtml, plainText, productImage, effectivePrice, formatUsd,
   fetchLiveProducts, getEligibleProducts, firstParagraph, socialImage,
 } = require('./generate-product-share-pages');
 
+const kit = require('./lib/page-kit');
 const ROOT = path.resolve(__dirname, '..');
-const SETTINGS_URL = FIRESTORE_URL.replace(/\/products$/, '/settings');
+const SETTINGS_URL = FIRESTORE_DOCS + 'publicSettings';
+const SETTINGS_FALLBACK_URL = FIRESTORE_DOCS + 'settings';
 const SAFE_ID = /^[A-Za-z0-9._~-]+$/;
 
 async function fetchSettings() {
-  const response = await fetch(SETTINGS_URL);
+  let response = await fetch(SETTINGS_URL);
+  if (response.status === 404 || response.status === 403) response = await fetch(SETTINGS_FALLBACK_URL);
   if (!response.ok) throw new Error('Could not read live settings: HTTP ' + response.status);
   const doc = await response.json();
   if (!doc || !doc.fields) throw new Error('Live settings document has no fields; leaving existing pages untouched.');
@@ -43,19 +46,14 @@ function paragraphsHtml(text) {
     .join('\n');
 }
 
-const STYLE = '<style>body{margin:0;background:#080b1c;color:#fff;font:16px/1.65 system-ui,sans-serif;padding:24px 16px;box-sizing:border-box}main{max-width:720px;margin:0 auto}nav a{margin-right:14px}img{max-width:100%;height:auto;border-radius:12px;margin:8px 0}a{color:#00d9ff}h1{line-height:1.25}.meta{opacity:.7;font-size:.9rem}.cta{display:inline-block;margin:16px 0;padding:14px 24px;min-height:44px;box-sizing:border-box;background:#00d9ff;color:#080b1c;border-radius:10px;font-weight:700;text-decoration:none}ul{padding-left:20px}li{margin:6px 0}</style>';
-
-function nav(depth) {
-  const up = depth ? '../'.repeat(depth) : './';
-  return '    <nav aria-label="Site"><a href="' + up + 'index.html">' + APP_NAME + '</a><a href="' + up + 'product/">Products</a><a href="' + up + 'feed/">Feed</a><a href="' + up + 'affiliate-program/">Affiliate programme</a><a href="' + up + 'legal/">Legal</a></nav>';
-}
+const STYLE = '<style>' + kit.STYLE + '</style>';
 
 function shell(opts) {
   const url = PAGES_BASE + opts.route;
   const image = opts.image ? socialImage(opts.image) : PAGES_BASE + '/assets/og-home.png';
   return [
     '<!doctype html>',
-    '<html lang="en">',
+    '<html lang="en-NG">',
     '<head>',
     '  <meta charset="utf-8">',
     '  <meta name="viewport" content="width=device-width, initial-scale=1">',
@@ -76,10 +74,11 @@ function shell(opts) {
     '  ' + STYLE,
     '</head>',
     '<body>',
+    kit.header(opts.depth),
     '  <main>',
-    nav(opts.depth),
     opts.body,
     '  </main>',
+    kit.footer(opts.depth),
     '</body>',
     '</html>',
     '',
@@ -137,7 +136,7 @@ function renderFeedIndex(posts) {
   });
 }
 
-function renderProductIndex(entries) {
+function renderProductIndex(entries, rate) {
   const body = [
     '    <h1>' + APP_NAME + ' products: courses, tools and more</h1>',
     '    <p>Every product currently listed on ' + APP_NAME + '. Open one for the full description, price and details.</p>',
@@ -145,7 +144,7 @@ function renderProductIndex(entries) {
     entries.map(function (entry) {
       const p = entry.product;
       const price = effectivePrice(p);
-      return '      <li><a href="./' + encodeURIComponent(entry.routeId) + '/">' + escapeHtml(plainText(p.name || entry.routeId)) + '</a>' + (price !== null ? ' &mdash; ' + escapeHtml(formatUsd(price)) : '') + '</li>';
+      return '      <li><a href="./' + encodeURIComponent(entry.routeId) + '/">' + escapeHtml(plainText(p.name || entry.routeId)) + '</a>' + (price !== null ? ' &mdash; ' + escapeHtml(rate ? kit.priceText(price, rate) : formatUsd(price)) : '') + '</li>';
     }).join('\n'),
     '    </ul>',
   ].join('\n');
@@ -227,7 +226,8 @@ function buildContentPages(products, settings) {
     files.set('feed/' + post.id + '/index.html', renderFeedPost(post, post.productId ? routeByInternalId.get(String(post.productId)) : ''));
   }
   files.set('feed/index.html', renderFeedIndex(feed));
-  files.set('product/index.html', renderProductIndex(entries));
+  const rates = settings.content && settings.content.exchangeRates;
+  files.set('product/index.html', renderProductIndex(entries, kit.positive(rates && rates.NGN)));
   files.set('affiliate-program/index.html', renderAffiliateProgramme((settings && settings.content) || {}));
   return { files: files, feedIds: new Set(feed.map(function (p) { return String(p.id); })) };
 }

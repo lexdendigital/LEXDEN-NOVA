@@ -6,6 +6,7 @@
 const crypto = require('node:crypto');
 const { setCors, cjFetch, writeSyncLog } = require('./cj-shared');
 const { getDb } = require('./affiliate/shared');
+const { readCatalogList } = require('./core/catalog-store');
 const { resolveProductSelection } = require('./product-variants');
 const { getCommercePricingPolicy, calculateShippingCharge, selectShippingServices, sortShippingOptions, shippingRatio } = require('./commerce-pricing');
 
@@ -96,13 +97,11 @@ module.exports = async (req, res) => {
     let policy = getCommercePricingPolicy({});
     if (checkoutQuote) {
       db = getDb();
-      const [productsSnap, settingsSnap] = await Promise.all([
-        db.doc('catalog/products').get(),
+      const [catalogList, settingsSnap] = await Promise.all([
+        readCatalogList(db, 'products'),
         db.doc('catalog/settings').get(),
       ]);
-      const productsData = productsSnap.exists ? productsSnap.data() || {} : {};
       settingsDoc = settingsSnap.exists ? settingsSnap.data() || {} : {};
-      const catalogList = Array.isArray(productsData.list) ? productsData.list : [];
       product = catalogList.find(p => p && String(p.id) === String(body.productId));
       if (!product || product.status !== 'published' || product.productType !== 'PHYSICAL' || !product.physical || !product.physical.cj) {
         return res.status(200).json({ ok: false, error: 'This physical item is not available for supplier shipping checkout.' });

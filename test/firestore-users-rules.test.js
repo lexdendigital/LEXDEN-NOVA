@@ -224,6 +224,20 @@ test('L admin access requires the designated account and a verified email', asyn
 
   await assertFails(setDoc(doc(unverifiedAdmin, 'catalog', 'settings'), { content: {} }));
   await assertSucceeds(setDoc(doc(verifiedAdmin, 'catalog', 'settings'), { content: {} }));
+
+  // The full product record (supplier costs, paid links) and the full
+  // settings (suppliers, pricing policy) are admin-only;
+  const anonymousDb = testEnv.unauthenticatedContext().firestore();
+  // the shopper-safe copies and every other catalog doc stay public.
+  for (const privateDoc of ['products', 'settings', 'products__1', 'products__12']) {
+    await assertFails(getDoc(doc(anonymousDb, 'catalog', privateDoc)));
+    await assertFails(getDoc(doc(unverifiedAdmin, 'catalog', privateDoc)));
+    await assertSucceeds(getDoc(doc(verifiedAdmin, 'catalog', privateDoc)));
+  }
+  for (const publicDoc of ['publicProducts', 'publicProducts__1', 'publicSettings', 'categories']) {
+    await assertSucceeds(getDoc(doc(anonymousDb, 'catalog', publicDoc)));
+    await assertFails(setDoc(doc(anonymousDb, 'catalog', publicDoc), { list: [] }));
+  }
 });
 
 test('M no browser client, including admin, can mutate affiliate account records', async () => {
@@ -281,4 +295,42 @@ test('additional: create rejects UID or email that contradict Firebase Auth', as
   await assertFails(setDoc(doc(db, 'users', 'alice'), normalProfile('alice', 'attacker@example.com')));
 });
 
+
+test('P public-write collections accept only the fields the shop sends', async () => {
+  const anon = testEnv.unauthenticatedContext().firestore();
+  const alice = authedDb('alice', 'alice@example.com');
+  const at = '2026-12-15T10:00:00.000Z';
+
+  // Contact Us
+  await assertSucceeds(setDoc(doc(anon, 'leads', '1'), { name: 'Ada', email: 'ada@example.com', reason: 'Order', message: 'Hello', at }));
+  await assertFails(setDoc(doc(anon, 'leads', '2'), { name: 'Ada', message: 'Hi', at, isAdmin: true }));
+  await assertFails(setDoc(doc(anon, 'leads', '3'), { name: 'Ada', message: '', at }));
+  await assertFails(setDoc(doc(anon, 'leads', '4'), { name: 'Ada', message: 'x'.repeat(5001), at }));
+
+  // Newsletter
+  const sub = { email: 'ada@example.com', at, source: 'popup', uid: null, name: '', marketingConsent: true, consentAt: at, consentTextVersion: 'popup-v1' };
+  await assertSucceeds(setDoc(doc(anon, 'newsletterSubs', 'ada'), sub));
+  await assertFails(setDoc(doc(anon, 'newsletterSubs', 'b1'), { ...sub, marketingConsent: false }));
+  await assertFails(setDoc(doc(anon, 'newsletterSubs', 'b2'), { ...sub, uid: 'someone-else' }));
+  await assertFails(setDoc(doc(anon, 'newsletterSubs', 'b3'), { ...sub, extra: 'x' }));
+  await assertSucceeds(setDoc(doc(alice, 'newsletterSubs', 'alice'), { ...sub, email: 'alice@example.com', uid: 'alice' }));
+
+  // Reviews
+  const review = { id: 't1', productId: 'p1', name: 'Alice', email: 'alice@example.com', rating: 5, text: 'Great', date: '2026-12-15' };
+  await assertSucceeds(setDoc(doc(alice, 'reviews', 't1'), review));
+  await assertFails(setDoc(doc(alice, 'reviews', 't2'), { ...review, id: 't2', rating: 50 }));
+  await assertFails(setDoc(doc(alice, 'reviews', 't3'), { ...review, id: 't3', verifiedPurchase: true }));
+  await assertFails(setDoc(doc(alice, 'reviews', 't4'), { ...review, id: 't4', featured: true }));
+  await assertFails(setDoc(doc(alice, 'reviews', 't5'), { ...review, id: 'other' }));
+  await assertFails(setDoc(doc(anon, 'reviews', 't6'), { ...review, id: 't6' }));
+
+  // Product views / lifecycle events
+  const view = { uid: 'alice', email: 'alice@example.com', name: 'Alice', productId: 'p1', productName: 'Bag', productUrl: 'https://lexdendigital.github.io/LEXDEN-NOVA/#product/p1', ts: new Date(), emailed: false };
+  await assertSucceeds(setDoc(doc(alice, 'productViewEvents', 'v1'), view));
+  await assertFails(setDoc(doc(alice, 'productViewEvents', 'v2'), { ...view, emailed: true }));
+  await assertFails(setDoc(doc(alice, 'productViewEvents', 'v3'), { ...view, uid: 'bob' }));
+  await assertFails(setDoc(doc(alice, 'productViewEvents', 'v4'), { ...view, stage: 3 }));
+  await assertFails(setDoc(doc(alice, 'productViewEvents', 'v5'), { ...view, sendTo: 'victim@example.com' }));
+  await assertSucceeds(setDoc(doc(anon, 'productViewEvents', 'v6'), { eventType: 'checkout_started', uid: null, email: 'guest@example.com', name: null, productId: 'p1', productName: 'Bag', productUrl: null, checkoutUrl: null, signupUrl: null, variant: null, amount: null, ts: new Date(), stage: 0, emailed: false }));
+});
 }

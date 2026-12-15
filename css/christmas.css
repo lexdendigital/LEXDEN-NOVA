@@ -1,0 +1,32 @@
+/* LEXDEN NOVA: Christmas 2026 look.
+ * Everything here is scoped to html.xmas, a class added by the small script in
+ * index.html only while the campaign runs (until 6 January 2027, 23:59 Lagos
+ * time). After that date the class is never added and none of this applies, so
+ * the festive look expires on its own. No images, no animation, no gradients:
+ * it must stay light on slow connections and calm for people who prefer it. */
+.season-badge{
+  position:absolute;left:8px;bottom:8px;z-index:2;
+  background:#c8102e;color:#fff;font-weight:700;font-size:11px;letter-spacing:.02em;
+  padding:4px 9px;border-radius:999px;line-height:1.2;
+}
+.pd-summary-column .season-badge{position:static;display:inline-block;font-size:12px;padding:4px 10px}
+.season-note{margin-top:6px;font-size:13px;color:var(--text-2,#b8bdd6)}
+
+.xmas-bar{display:none}
+html.xmas .xmas-bar{
+  display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;
+  background:#8f0b21;color:#fff;text-align:center;
+  padding:8px 14px;font-size:13px;line-height:1.35;text-decoration:none;
+}
+html.xmas .xmas-bar strong{font-weight:700}
+html.xmas .xmas-bar .xmas-cta{
+  border:1px solid rgba(255,255,255,.7);border-radius:999px;padding:3px 12px;font-weight:600;white-space:nowrap;
+}
+html.xmas .xmas-bar:hover .xmas-cta,html.xmas .xmas-bar:focus-visible .xmas-cta{background:#fff;color:#8f0b21}
+html.xmas .xmas-bar:focus-visible{outline:2px solid #ffd60a;outline-offset:-3px}
+
+/* A small festive accent on the main call-to-action colour only. */
+html.xmas{--xmas-red:#c8102e;--xmas-gold:#ffd60a}
+html.xmas .section-head .see-all:hover{color:var(--xmas-gold)}
+
+@media (prefers-reduced-motion:reduce){html.xmas *{animation:none!important}}

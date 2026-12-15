@@ -1,0 +1,109 @@
+name: Publish website (public files only)
+
+# Publishes ONLY the storefront files (scripts/build-public-site.js decides,
+# from an allow-list) instead of the whole repository. Server code, the admin
+# console, Firestore rules, reports and data exports stay off the public web.
+#
+# ONE-TIME SWITCH (owner): GitHub -> Settings -> Pages -> Build and deployment
+# -> Source -> "GitHub Actions". Until that switch is made, Pages keeps
+# publishing the whole branch; this workflow then only asks Pages to rebuild
+# and shows a warning on every run.
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  check-mode:
+    runs-on: ubuntu-latest
+    outputs:
+      build_type: ${{ steps.mode.outputs.build_type }}
+    steps:
+      - name: Find out how GitHub Pages is set to publish
+        id: mode
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          t=$(curl --silent --show-error --fail \
+                -H "Accept: application/vnd.github+json" \
+                -H "Authorization: Bearer $GH_TOKEN" \
+                -H "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/$GH_REPOSITORY/pages" | jq -r '.build_type // "unknown"') || t=unknown
+          echo "build_type=$t" >> "$GITHUB_OUTPUT"
+          echo "GitHub Pages build type: $t"
+          if [ "$t" = "unknown" ] || [ -z "$t" ]; then
+            # Fail loudly rather than skip the publish without anyone noticing.
+            echo "::error title=Could not read the GitHub Pages setting::The website was NOT published. Run this workflow again (Actions -> Publish website -> Run workflow). If it keeps failing, check Settings -> Pages."
+            exit 1
+          fi
+          if [ "$t" != "workflow" ]; then
+            echo "::warning title=The whole repository is on the public web::GitHub Pages is publishing straight from the branch, so every file in this repository (server code, the admin console, Firestore rules, reports) can be downloaded by anyone. Fix: Settings -> Pages -> Build and deployment -> Source -> GitHub Actions. See docs/NOVA-2.0/DEPLOYMENT-GUIDE.md."
+          fi
+
+  build:
+    needs: check-mode
+    if: needs.check-mode.outputs.build_type == 'workflow'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Collect the public files (stops if anything private is included)
+        run: node scripts/build-public-site.js _site
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the public files
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+  legacy-rebuild:
+    needs: check-mode
+    if: needs.check-mode.outputs.build_type == 'legacy'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the old branch-based Pages to rebuild
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/$GH_REPOSITORY/pages/builds" || echo "Rebuild request was not accepted; the next push will rebuild."

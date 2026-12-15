@@ -168,63 +168,6 @@ window.__cloudStatus = { ok:null, lastError:'', lastCheck:null };
 function setCloudStatus(ok, err){
   window.__cloudStatus = { ok, lastError: err ? (err.code || err.message || String(err)) : '', lastCheck: new Date().toISOString() };
 }
-function isPermissionError(e){
-  const msg = (e && (e.code||e.message||'')).toString().toLowerCase();
-  return msg.includes('permission-denied') || msg.includes('insufficient');
-}
-function explainCloudError(e){
-  if(isPermissionError(e)) return 'Firestore rejected this write (permission-denied). This almost always means your security rules\' admin email doesn\'t match the email you\'re signed in with, or the rules haven\'t been published yet.';
-  return 'Could not reach the cloud database — check your data connection.';
-}
-
-async function pushProductsToCloud(){
-  if(!window.__fb) return false;
-  const { fbDb, doc, setDoc } = window.__fb;
-  try{
-    // BUGFIX ("edits disappear after a while"): every one of these
-    // Firestore calls used to have no timeout — see withTimeout()'s
-    // comment further down this file for the original case this pattern
-    // fixed (signup hanging forever). On a slow/flaky mobile connection a
-    // save could sit "in flight" far longer than the admin waits around
-    // for, and if the tab/app got backgrounded or killed before it truly
-    // finished, the edit was silently lost even though a "Saved" state
-    // may have already been assumed. Bounding every push/pull to a fixed
-    // window means a failure is reported honestly and promptly instead of
-    // leaving the admin thinking something saved when it didn't.
-    await withTimeout(setDoc(doc(fbDb, "catalog", "products"), { list: DB.legacyProducts }), 20000, 'Saving products timed out — check your connection and try again.');
-    await withTimeout(setDoc(doc(fbDb, "catalog", "categories"), { list: DB.categories }), 20000, 'Saving categories timed out — check your connection and try again.');
-    setCloudStatus(true);
-    return true;
-  }catch(e){
-    setCloudStatus(false, e);
-    console.warn("Cloud push failed", e);
-    toast('⚠️ Cloud save failed — ' + explainCloudError(e), 'error');
-    return false;
-  }
-}
-
-// Everything else an admin edits (branding, currency, hero/about text,
-// social links, services, feed posts, team, FAQs, NOVA settings) lives in
-// one shared "settings" document so it syncs across every device the same
-// way products already do.
-async function pushSettingsToCloud(){
-  if(!window.__fb) return false;
-  const { fbDb, doc, setDoc } = window.__fb;
-  try{
-    await withTimeout(setDoc(doc(fbDb, "catalog", "settings"), {
-      content: DB.content, services: DB.services, feed: DB.feed,
-      management: DB.management, faqs: DB.faqs, suppliers: DB.suppliers,
-    }), 20000, 'Saving settings timed out — check your connection and try again.');
-    setCloudStatus(true);
-    return true;
-  }catch(e){
-    setCloudStatus(false, e);
-    console.warn("Settings push failed", e);
-    toast('⚠️ Cloud save failed — ' + explainCloudError(e), 'error');
-    return false;
-  }
-}
-
 async function pushWishlistToCloud(){
   if(!window.__fb || !window.__fbUid) return;
   const { fbDb, doc, setDoc } = window.__fb;
@@ -245,6 +188,22 @@ async function pushReviewToCloud(t){
     return true;
   }catch(e){ console.warn("Review push failed", e); toast('Could not save your review to the cloud — it is only visible on this device.', 'error'); return false; }
 }
+// Reviews are written by shoppers, so every field is untrusted. Keep only the
+// fields the app uses, in the types it expects: a rating outside 1–5 used to
+// crash the product page ('★'.repeat), and an unescaped date was stored XSS.
+function normalizeReview(raw, docId){
+  if(!raw || typeof raw!=='object') return null;
+  const str = (v, max) => (typeof v==='string' ? v : (v==null ? '' : String(v))).slice(0, max);
+  const rating = Math.min(5, Math.max(1, Math.round(Number(raw.rating)) || 5));
+  const date = /^\d{4}-\d{2}-\d{2}/.test(String(raw.date||'')) ? String(raw.date).slice(0,10) : '';
+  const out = {
+    id: str(docId || raw.id, 120), productId: str(raw.productId, 120),
+    name: str(raw.name, 60) || 'Shopper', rating, text: str(raw.text, 2000), date,
+  };
+  if(raw.verifiedPurchase===true) out.verifiedPurchase = true;
+  if(typeof raw.email==='string') out.email = raw.email.slice(0, 200);
+  return out;
+}
 async function pullReviewsFromCloud(){
   if(!window.__fb) return;
   const { fbDb, collection, getDocs } = window.__fb;
@@ -252,24 +211,12 @@ async function pullReviewsFromCloud(){
     const snap = await withTimeout(getDocs(collection(fbDb, "reviews")), 15000, 'Loading reviews timed out.');
     if(!snap.empty){
       const list = [];
-      snap.forEach(d=>list.push(d.data()));
+      snap.forEach(d=>{ const r = normalizeReview(d.data(), d.id); if(r) list.push(r); });
       list.sort((a,b)=> new Date(b.date||0) - new Date(a.date||0));
       DB.testimonials = list;
     }
   }catch(e){ console.warn("Reviews pull failed", e); }
 }
-async function deleteReviewFromCloud(id){
-  if(!window.__fb) return;
-  const { fbDb, doc, deleteDoc } = window.__fb;
-  try{
-    await withTimeout(deleteDoc(doc(fbDb, "reviews", id)), 15000, 'Deleting review timed out.');
-    setCloudStatus(true);
-  }catch(e){
-    setCloudStatus(false, e);
-    toast('⚠️ Could not delete review from cloud — ' + explainCloudError(e), 'error');
-  }
-}
-
 /* ---------------- CREATOR LISTINGS (marketplace) ----------------
    Published listings from approved creators come from the public, sanitised
    /api/creator-listings endpoint (never straight from Firestore — a listing's
@@ -333,19 +280,85 @@ async function loadCreatorListings(){
   }catch(e){ console.warn('creator listings unavailable', e && e.message); }
 }
 
+// Product lists may span several storage pages (js/catalog-shards.js).
+// Resolves to { list } or null when the list has never been saved.
+async function novaReadCatalog(name){
+  const { fbDb, doc, getDoc } = window.__fb;
+  const read = async (n) => {
+    const snap = await withTimeout(getDoc(doc(fbDb, "catalog", n)), 20000, 'Loading products timed out.');
+    return snap.exists() ? (snap.data() || {}) : null;
+  };
+  if(!window.NovaCatalogShards){
+    const head = await read(name);
+    return head ? { list: head.list || [] } : null;
+  }
+  const out = await window.NovaCatalogShards.readList(read, name);
+  return out ? { list: out.list } : null;
+}
+// Saves a whole product list, splitting it across storage pages when needed.
+// One batch, so either every page is saved or none is.
+async function novaWriteCatalog(name, list, extra){
+  const { fbDb, doc, getDoc, setDoc, writeBatch } = window.__fb;
+  const shardsLib = window.NovaCatalogShards;
+  if(!shardsLib || !writeBatch){
+    return withTimeout(setDoc(doc(fbDb, "catalog", name), Object.assign({}, extra || {}, { list })), 20000, 'Saving products timed out — check your connection and try again.');
+  }
+  let prev = 1;
+  try{
+    const head = await withTimeout(getDoc(doc(fbDb, "catalog", name)), 20000, 'Saving products timed out — check your connection and try again.');
+    prev = head.exists() ? shardsLib.countOf(head.data()) : 0;
+  }catch(e){ prev = shardsLib.MAX_SHARDS; } // unknown: retire every possible old page
+  const plan = shardsLib.planWrite(name, list, extra, prev);
+  const batch = writeBatch(fbDb);
+  plan.writes.forEach(w => batch.set(doc(fbDb, "catalog", w.name), w.data));
+  return withTimeout(batch.commit(), 30000, 'Saving products timed out — check your connection and try again.');
+}
+window.novaReadCatalog = novaReadCatalog;
+window.novaWriteCatalog = novaWriteCatalog;
+
 async function pullFromCloud(){
   if(!window.__fb) return;
   const { fbDb, doc, getDoc } = window.__fb;
   try{
-    const prodSnap = await withTimeout(getDoc(doc(fbDb, "catalog", "products")), 20000, 'Loading products timed out.');
-    if(prodSnap.exists()) DB.products = prodSnap.data().list;
+    // Shoppers get the public copy (catalog/publicProducts, built by js/public-view.js):
+    // no supplier costs, supplier wording or paid delivery links. Only a signed-in
+    // admin on the admin page reads the full record it edits and saves.
+    const wantFull = window.__PAGE === 'admin' && !!window.__fbAdminEmail;
+    let prodData = null;
+    if(!wantFull){
+      try{ prodData = await novaReadCatalog("publicProducts"); }
+      catch(e){ prodData = null; }
+    }
+    // Fallback until the server has published the public copy for the first time.
+    if(!prodData){
+      try{ prodData = await novaReadCatalog("products"); }
+      catch(e){ if(wantFull) throw e; }
+    }
+    if(prodData){
+      const list = prodData.list || [];
+      DB.products = (wantFull || !window.NovaPublic) ? list : window.NovaPublic.toPublicCatalog(list);
+      // Campaign prices (Christmas etc.) go back to the regular price on their own
+      // after the campaign ends. The admin keeps seeing the stored values.
+      if(!wantFull && window.NovaSeasonal) DB.products = window.NovaSeasonal.applySeasonToList(DB.products);
+    }
 
     const catSnap = await withTimeout(getDoc(doc(fbDb, "catalog", "categories")), 20000, 'Loading categories timed out.');
     if(catSnap.exists()) DB.categories = catSnap.data().list;
 
-    const settingsSnap = await withTimeout(getDoc(doc(fbDb, "catalog", "settings")), 20000, 'Loading settings timed out.');
-    if(settingsSnap.exists()){
-      const s = settingsSnap.data();
+    // Same split for settings: shoppers read catalog/publicSettings (no
+    // supplier records, supplier config or pricing policy).
+    let settingsSnap = null;
+    if(!wantFull){
+      try{ settingsSnap = await withTimeout(getDoc(doc(fbDb, "catalog", "publicSettings")), 20000, 'Loading settings timed out.'); }
+      catch(e){ settingsSnap = null; }
+    }
+    if(!settingsSnap || !settingsSnap.exists()){
+      try{ settingsSnap = await withTimeout(getDoc(doc(fbDb, "catalog", "settings")), 20000, 'Loading settings timed out.'); }
+      catch(e){ if(wantFull || !settingsSnap) throw e; }
+    }
+    if(settingsSnap && settingsSnap.exists()){
+      const raw = settingsSnap.data();
+      const s = (wantFull || !window.NovaPublic) ? raw : window.NovaPublic.toPublicSettings(raw);
       if(s.content) DB.content = {...DB.content, ...s.content};
       migrateLegacyHomeMessaging();
       if(s.services) DB.services = s.services;
@@ -503,7 +516,7 @@ async function fetchMyOrders(){
     const q = query(collection(fbDb, "orders"), where("uid", "==", window.__fbUid), orderBy("timestamp", "desc"));
     const snap = await getDocs(q);
     const list = [];
-    snap.forEach(d=>list.push({ id:d.id, ...d.data() }));
+    snap.forEach(d=>list.push({ ...d.data(), id:d.id }));
     cacheOrdersForNova(list);
     return list;
   }catch(e){
@@ -617,7 +630,7 @@ function startPaystackCheckout(productId, variantId, deliveryDetails, confirmed)
     const itemAmountMajor = creatorInfo ? creatorInfo.price : (chargeCode === 'NGN'
       ? Math.round((variantPrice==null?(p.salePrice || p.price):variantPrice) * rate)
       : Math.round((variantPrice==null?(p.salePrice || p.price):variantPrice) * rate * 100) / 100);
-    const cjPhysical = p.productType === 'PHYSICAL' && p.physical && p.physical.cj && p.physical.cj.variantId;
+    const cjPhysical = isCjPhysicalProduct(p);
     const shippingQuoteId = cjPhysical && deliveryDetails ? String(deliveryDetails.shippingQuoteId || '') : '';
     const shippingCurrency = cjPhysical && deliveryDetails ? String(deliveryDetails.shippingCurrency || '') : '';
     const shippingAmountMajor = cjPhysical && deliveryDetails ? Number(deliveryDetails.shippingAmountMajor) : 0;
@@ -723,6 +736,8 @@ function checkoutItemAmountMajor(product,variant,currency){
 }
 function isCjPhysicalProduct(product){
   if(!(product && product.productType === 'PHYSICAL' && product.physical)) return false;
+  // Shopper pages hold the public copy (js/public-view.js), which carries only this flag.
+  if(product.physical.quoteAtCheckout === true) return true;
   const mappings=Array.isArray(product.physical.supplierMappings)?product.physical.supplierMappings:[];
   const hasApprovedMapping=mappings.some(m=>m&&m.status==='MAPPED'&&m.approvedForFulfillment===true&&m.supplierId&&m.providerKey);
   const hasLegacyCj=!!(product.physical.cj&&(product.physical.cj.variantId||product.physical.cj.productId));
@@ -1040,7 +1055,7 @@ async function cjRefreshShippingEstimate(product,selectedVariant,isRetry){
   window.__cjShippingQuotes={};
   resetCjShippingPicker('Checking NOVA delivery services…',true);
 
-  const base=cjBackendUrl();
+  const base=novaServerApiBase();
   if(!base){
     window.__cjShippingQuoteAttempt=null;
     el.textContent='Shipping is temporarily unavailable. No payment has been taken.';
@@ -1091,7 +1106,7 @@ async function cjRefreshShippingEstimate(product,selectedVariant,isRetry){
     // The same request ID is reused only for an explicit retry, allowing the
     // backend to coalesce it with a still-running attempt or return its result.
     const requestTimeoutMs=65000;
-    const r=await withTimeout(cjApiPost('/fulfillment-shipping-quote',quotePayload,requestTimeoutMs),requestTimeoutMs+5000,'Shipping quote timed out. Please retry.');
+    const r=await withTimeout(novaApiPost('/fulfillment-shipping-quote',quotePayload,requestTimeoutMs),requestTimeoutMs+5000,'Shipping quote timed out. Please retry.');
     if(requestSeq!==__cjShippingQuoteRequestSeq)return;
 
     if(!r||!r.ok||!Array.isArray(r.options)||!r.options.length){
@@ -1244,10 +1259,10 @@ function showPaymentResultModal(opts){
       <div style="font-size:36px;margin-bottom:6px;">${isSuccess?'✅':'⏳'}</div>
       <h2 class="font-display" style="margin-bottom:6px;">${isSuccess?'Payment confirmed':'Payment received — confirming…'}</h2>
       <p class="text-2 small" style="margin-bottom:16px;">${escapeHtml(opts.message||'')}</p>
-      ${opts.downloadLink?`<button type="button" class="btn btn-primary btn-block" style="margin-bottom:10px;" onclick="forceDownloadFile('${jsStr(opts.downloadLink)}','${jsStr(opts.filename||'')}')">⬇️ Download your file</button>`:''}
+      ${opts.downloadLink?`<button type="button" class="btn btn-primary btn-block" style="margin-bottom:10px;" onclick="forceDownloadFile(${jsArg(opts.downloadLink)},${jsArg(opts.filename||'')})">⬇️ Download your file</button>`:''}
       <p class="text-2 small mono" style="margin-bottom:14px;">Ref: ${escapeHtml(opts.reference||'')}</p>
       <div class="flex gap-8">
-        ${!isSuccess?`<button class="btn btn-outline" style="flex:1;" onclick="closePaymentResultModal(); retrySinglePendingPayment('${opts.reference}')">Retry now</button>`:''}
+        ${!isSuccess?`<button class="btn btn-outline" style="flex:1;" onclick="closePaymentResultModal(); retrySinglePendingPayment(${jsArg(opts.reference)})">Retry now</button>`:''}
         ${!isSuccess
           ?`<a class="btn btn-outline" style="flex:1;" href="${supportMailtoFor(opts)}">Contact Support</a>`
           :`<button class="btn btn-primary btn-block" style="flex:1;" onclick="closePaymentResultModal()">Done</button>`}
@@ -1536,7 +1551,7 @@ async function verifyPaystackPayment(reference, product, email, showResult, deli
     for(let attempt = 1; attempt <= 3; attempt++){
       try{
         res = await withTimeout(
-          fetch(verifyEndpoint, { method:'POST', headers:{'Content-Type':'application/json'}, body: verifyBody, keepalive: true }),
+          fetch(verifyEndpoint, { method:'POST', headers:Object.assign({'Content-Type':'application/json'}, await novaAuthHeaders()), body: verifyBody, keepalive: true }),
           attempt === 1 ? 25000 : 15000,
           'Payment verification timed out'
         );
@@ -1558,7 +1573,9 @@ async function verifyPaystackPayment(reference, product, email, showResult, deli
       // the directly uploaded fileUrl when both are set, since it's the
       // more deliberate choice for that specific product.
       const selectedVariant=(product.variants||[]).find(v=>String(v.id)===String(variantId||''));
-      const openOnDelivery = selectedVariant&&(selectedVariant.deliveryLink||selectedVariant.fileUrl) || product.deliveryLink || product.fileUrl;
+      // Paid links come from the server after it confirms the payment (data.deliveryUrl);
+      // the shopper copy of the catalogue never carries them. Free items keep theirs.
+      const openOnDelivery = (data && data.deliveryUrl) || selectedVariant&&(selectedVariant.deliveryLink||selectedVariant.fileUrl) || product.deliveryLink || product.fileUrl;
       if(product._creator && product.productType !== 'PHYSICAL'){
         // Creator digital product: files / access link come from the server,
         // only after it confirms this buyer's entitlement.
@@ -1602,6 +1619,8 @@ async function verifyPaystackPayment(reference, product, email, showResult, deli
             ? 'Your file has been downloaded to this device — check your Downloads folder if you don\'t see it pop up.'
             : 'Your file is ready. If it didn\'t download automatically, use the button below.',
         });
+      } else if(data && data.deliveryInOrderHistory){
+        showPaymentResultModal({ status:'success', reference, message:'Payment confirmed. Sign in with the account you paid with and open Order History to download your file.' });
       } else {
         showPaymentResultModal({ status:'success', reference, message:'Your order has been saved. You can find it any time in Order History.' });
       }
@@ -1626,6 +1645,16 @@ async function claimSecureAccess(reference){
     if(d && d.ok && d.data && d.data.url) return {url:d.data.url};
     return {error: d && d.error && d.error.message};
   }catch(e){ return {error: (e&&e.message)||'Could not create your access link.'}; }
+}
+// Order History download for a paid digital order: the link is fetched from the
+// server for the signed-in buyer's own order (see api/order-delivery.js).
+async function openOrderDownload(reference, filename){
+  try{
+    const r = await authedApi('/api/order-delivery', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({reference})}, 20000, 'Getting your download timed out.');
+    const d = await r.json();
+    if(d && d.ok && d.data && d.data.url){ forceDownloadFile(d.data.url, filename); return; }
+    toast((d && d.error && d.error.message) || 'Could not get your download.', 'error');
+  }catch(e){ toast((e && e.message) || 'Could not get your download.', 'error'); }
 }
 async function openSecureAccess(reference){
   const a = await claimSecureAccess(reference);
@@ -1735,15 +1764,15 @@ function screenLibrary(){
   const shipHtml = ships.length ? `<h2 style="font-size:16px;margin:18px 0 8px;">My physical orders</h2>` + ships.map(f=>`<div class="card" style="padding:14px;margin-bottom:10px;">
       <div style="display:flex;justify-content:space-between;gap:8px;"><strong>${escapeHtml(f.productTitle||'Order')}</strong><span class="chip" style="font-size:10px;">${escapeHtml(f.status||'')}</span></div>
       ${f.carrier||f.trackingNumber?`<div class="text-2 small" style="margin-top:6px;">${escapeHtml(f.carrier||'')} ${escapeHtml(f.trackingNumber||'')}${f.trackingUrl&&/^https?:\/\//i.test(f.trackingUrl)?` · <a href="${escapeHtml(f.trackingUrl)}" target="_blank" rel="noopener" style="color:var(--accent);">Track</a>`:''}</div>`:'<div class="text-2 small" style="margin-top:6px;">The seller is preparing your order.</div>'}
-      ${f.status==='SHIPPED'?`<button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="confirmShipmentDelivery('${escapeHtml(f.id)}', this)">I received it</button>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;"><button class="btn btn-outline btn-sm" onclick="deliveryProof('issue_code','${escapeHtml(f.id)}')">Get delivery code</button><button class="btn btn-outline btn-sm" onclick="deliveryProof('authorise_recipient','${escapeHtml(f.id)}')">Someone else will collect</button><button class="btn btn-outline btn-sm" onclick="deliveryProof('report_problem','${escapeHtml(f.id)}')">Problem with delivery</button></div>`:''}
-      <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="rpOpen('${escapeHtml(f.id)}','${escapeHtml(String(f.productTitle||'').replace(/'/g,''))}')">Report a problem</button>
+      ${f.status==='SHIPPED'?`<button class="btn btn-primary btn-sm" style="margin-top:8px;" onclick="confirmShipmentDelivery(${jsArg(f.id)}, this)">I received it</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;"><button class="btn btn-outline btn-sm" onclick="deliveryProof('issue_code',${jsArg(f.id)})">Get delivery code</button><button class="btn btn-outline btn-sm" onclick="deliveryProof('authorise_recipient',${jsArg(f.id)})">Someone else will collect</button><button class="btn btn-outline btn-sm" onclick="deliveryProof('report_problem',${jsArg(f.id)})">Problem with delivery</button></div>`:''}
+      <button class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="rpOpen(${jsArg(f.id)},${jsArg(f.productTitle||'')})">Report a problem</button>
       ${rp.orderId && rp.orderId===f.id ? rpForm() : ''}
     </div>`).join('') : '';
   return `<div class="screen"><h1 class="screen-title">My Library</h1>
     ${items.length ? items.map(i=>`<div class="card" style="padding:14px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
       <div><div style="font-weight:700;">${escapeHtml(i.productTitle||'Purchase')}</div><div class="text-2 small">Digital purchase</div></div>
-      <div style="display:flex;flex-direction:column;gap:6px;"><button class="btn btn-primary btn-sm" onclick="openLibraryItem('${escapeHtml(i.productId)}', this)">Download / Open</button>${i.orderId?`<button class="btn btn-outline btn-sm" onclick="rpOpen('${escapeHtml(i.orderId)}','${escapeHtml(String(i.productTitle||'').replace(/'/g,''))}')">Report a problem</button>`:''}</div></div>${rp.orderId && rp.orderId===i.orderId ? rpForm() : ''}`).join('') : '<div class="card" style="padding:18px;text-align:center;" ><div class="text-2 small">Nothing here yet. Digital products you buy from creators will appear here.</div></div>'}
+      <div style="display:flex;flex-direction:column;gap:6px;"><button class="btn btn-primary btn-sm" onclick="openLibraryItem(${jsArg(i.productId)}, this)">Download / Open</button>${i.orderId?`<button class="btn btn-outline btn-sm" onclick="rpOpen(${jsArg(i.orderId)},${jsArg(i.productTitle||'')})">Report a problem</button>`:''}</div></div>${rp.orderId && rp.orderId===i.orderId ? rpForm() : ''}`).join('') : '<div class="card" style="padding:18px;text-align:center;" ><div class="text-2 small">Nothing here yet. Digital products you buy from creators will appear here.</div></div>'}
     ${shipHtml}
     ${libraryDisputesHtml()}
   </div>`;
@@ -1792,7 +1821,7 @@ function screenSeller(rawKey){
   if(!e){ fetchSeller(key); return `<div class="screen">${back}<div class="text-2 small" style="padding:20px;text-align:center;">Loading seller…</div></div>`; }
   if(e.loading && !e.data) return `<div class="screen">${back}<div class="text-2 small" style="padding:20px;text-align:center;">Loading seller…</div></div>`;
   if(e.notFound) return `<div class="screen">${back}<div class="card" style="padding:18px;text-align:center;">This seller page is not available.</div></div>`;
-  if(!e.data) return `<div class="screen">${back}<div class="card" style="padding:16px;"><p class="text-2 small" style="color:var(--error);">⚠️ ${escapeHtml(e.error||'Could not load.')}</p><button class="btn btn-outline" onclick="delete window.__sellerCache['${escapeHtml(key).replace(/'/g,'')}'];render();">Retry</button></div></div>`;
+  if(!e.data) return `<div class="screen">${back}<div class="card" style="padding:16px;"><p class="text-2 small" style="color:var(--error);">⚠️ ${escapeHtml(e.error||'Could not load.')}</p><button class="btn btn-outline" onclick="delete window.__sellerCache[${jsArg(key)}];render();">Retry</button></div></div>`;
   const s = e.data.seller;
   const mapped = (e.data.listings||[]).map(mapCreatorListing).filter(Boolean);
   // make sure the cards can open their detail page
@@ -1847,7 +1876,7 @@ function rpForm(){
 const DISPUTE_STATUS_TEXT = { OPEN:'Open', RESOLVED_REFUND:'Refund approved', RESOLVED_REJECTED:'Closed (no refund)' };
 function disputeThreadHtml(d, role){
   const msgs = (d.messages||[]).map(m=>`<div style="margin:6px 0;padding:8px 10px;border-radius:10px;background:var(--surface-2,rgba(128,128,128,.12));"><div class="text-2 small" style="font-weight:700;">${escapeHtml(m.by==='buyer'?'Buyer':m.by==='creator'?'Seller':'LEXDEN NOVA team')}</div><div style="white-space:pre-wrap;font-size:14px;">${escapeHtml(m.text)}</div></div>`).join('');
-  const reply = d.status==='OPEN' ? `<div style="display:flex;gap:6px;margin-top:6px;"><input id="dmsg_${escapeHtml(d.id)}" class="input" maxlength="2000" placeholder="Write a reply…" style="flex:1;"><button class="btn btn-primary btn-sm" onclick="disputeReply('${escapeHtml(d.id)}','${role}')">Send</button></div>` : '';
+  const reply = d.status==='OPEN' ? `<div style="display:flex;gap:6px;margin-top:6px;"><input id="dmsg_${escapeHtml(d.id)}" class="input" maxlength="2000" placeholder="Write a reply…" style="flex:1;"><button class="btn btn-primary btn-sm" onclick="disputeReply(${jsArg(d.id)},${jsArg(role)})">Send</button></div>` : '';
   return `<div class="card" style="padding:12px;margin-bottom:10px;">
     <div style="display:flex;justify-content:space-between;gap:8px;"><strong>${escapeHtml(d.productTitle||'Order')}</strong><span class="chip" style="font-size:10px;">${escapeHtml(DISPUTE_STATUS_TEXT[d.status]||d.status||'')}</span></div>
     <div class="text-2 small">${escapeHtml((DISPUTE_REASONS.find(r=>r[0]===d.reason)||[0,d.reason])[1])}</div>
@@ -2052,7 +2081,7 @@ function screenPickup(){
   const back = `<div style="margin-bottom:10px;"><button class="btn btn-outline btn-sm" onclick="history.length>1?history.back():navigate('#home')">← Back</button></div>`;
   if(!d) return `<div class="screen">${back}<div class="text-2 small" style="padding:20px;text-align:center;">Loading…</div></div>`;
   if(!d.enabled) return `<div class="screen">${back}<h1 class="screen-title">Pickup stations</h1><div class="card" style="padding:18px;text-align:center;"><div class="text-2 small">Pickup stations are not open yet.</div></div></div>`;
-  const F = ps.form, inp = (k,l,ph)=>`<div class="form-field"><label>${l}</label><input class="input" maxlength="200" placeholder="${ph||''}" value="${escapeHtml(F[k]||'')}" oninput="psField('${k}',this.value)"></div>`;
+  const F = ps.form, inp = (k,l,ph)=>`<div class="form-field"><label>${l}</label><input class="input" maxlength="200" placeholder="${ph||''}" value="${escapeHtml(F[k]||'')}" oninput="psField(${jsArg(k)},this.value)"></div>`;
   const types = ['PHARMACY','SUPERMARKET','RETAIL_SHOP','LOGISTICS_AGENT','MALL_KIOSK','POST_OFFICE_AGENT','OTHER_BUSINESS'];
   return `<div class="screen">${back}<h1 class="screen-title">Pickup stations</h1>
     <p class="text-2 small">Collect a parcel from a staffed shop instead of your door. You always need your delivery code to collect.</p>

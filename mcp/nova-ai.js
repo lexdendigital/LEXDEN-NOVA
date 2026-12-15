@@ -14,6 +14,7 @@
 // the new Affiliate Assistant, api/affiliate/ai.js) — same behavior as
 // before, just no longer duplicated between the two files.
 const { getApiKeys, callGeminiWithRotation } = require('./gemini-shared');
+const { cleanText, cleanSpecs } = require('../js/public-view');
 
 /* ============================================================
    IMAGE GROUNDING
@@ -105,8 +106,9 @@ function buildSystemPrompt(context) {
   const products = (context.products || [])
     .map(p => {
       const price = p.free ? "Free" : `$${p.priceUSD}${p.salePriceUSD ? ` (sale $${p.salePriceUSD})` : ""}`;
-      const specs = Object.entries(p.specs || {}).map(([k, v]) => `${k}: ${v}`).join(", ");
-      return `- ${p.name} [${p.category}] — ${price}, rating ${p.rating}/5. ${specs ? "Specs: " + specs + ". " : ""}${p.description || ""}`;
+      // Same clean-up as the public catalogue: no supplier wording or supplier-only spec rows.
+      const specs = Object.entries(cleanSpecs(p.specs) || {}).map(([k, v]) => `${k}: ${v}`).join(", ");
+      return `- ${cleanText(p.name || "")} [${p.category}] — ${price}, rating ${p.rating}/5. ${specs ? "Specs: " + specs + ". " : ""}${cleanText(p.description || "")}`;
     })
     .join("\n");
 
@@ -126,6 +128,7 @@ asked. Some reference photos of products/feed posts may be attached below the ca
 describe appearance more accurately (color, style, packaging, etc.) when it's relevant to what's being asked; the shopper
 themselves cannot send you photos, so never ask them to show or upload an image. If a shopper asks something the
 catalog/FAQs/photos can't answer, say so honestly and suggest contacting support instead of guessing.
+Never discuss suppliers, sourcing partners, wholesale or cost prices, margins or warehouse stock levels; if asked, say LEXDEN NOVA does not share supplier details and focus on the product, its price and delivery.
 Format your reply as clean HTML using only <p>, <strong>, <em>, <ul>, <li>, and <br> tags — no markdown, no code fences.
 
 CATALOG:

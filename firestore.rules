@@ -28,8 +28,19 @@ service cloud.firestore {
     // Admin-authored storefront data (product list, categories, site
     // settings incl. exchange rates). The storefront and public product/feed
     // previews need unauthenticated reads. Only the verified admin may write.
+    // catalog/products is the FULL product record: supplier costs and SKUs,
+    // supplier mappings, internal pricing notes and paid delivery links.
+    // Only the admin reads it (the server uses the Admin SDK). Shoppers,
+    // crawlers and the generators read catalog/publicProducts, the
+    // shopper-safe copy built by js/public-view.js. catalog/settings is
+    // admin-only for the same reason (supplier records, supplier config,
+    // pricing and margin policy); the public copy is catalog/publicSettings.
+    // Every other catalog doc (categories, publicProducts, publicSettings)
+    // stays public.
     match /catalog/{docId} {
-      allow read: if true;
+      // products__1, products__2, ... are extra storage pages of the private
+      // catalogue (js/catalog-shards.js) and are just as private.
+      allow read: if !(docId in ['products', 'settings'] || docId.matches('^products__[0-9]{1,3}$')) || isAdmin();
       allow write: if isAdmin();
     }
 
@@ -46,9 +57,17 @@ service cloud.firestore {
       // verifiedPurchase is never client-set: a shopper could otherwise just write true on
       // their own review. Only the admin SDK (the mark-verified-reviews sweep, which checks
       // the real orders collection) is allowed to set it, via the admin-only update rule below.
+      // Field allow-list: exactly what submitReview() in js/shopper.js writes.
       allow create: if isSignedIn()
         && request.resource.data.email == request.auth.token.email
-        && !('verifiedPurchase' in request.resource.data);
+        && !('verifiedPurchase' in request.resource.data)
+        && request.resource.data.keys().hasOnly(['id', 'productId', 'name', 'email', 'rating', 'text', 'date'])
+        && request.resource.data.id == reviewId
+        && request.resource.data.productId is string && request.resource.data.productId.size() <= 200
+        && request.resource.data.name is string && request.resource.data.name.size() <= 80
+        && request.resource.data.rating is number && request.resource.data.rating >= 1 && request.resource.data.rating <= 5
+        && request.resource.data.text is string && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && (!('date' in request.resource.data) || (request.resource.data.date is string && request.resource.data.date.size() <= 30));
       allow update: if isAdmin();
       allow delete: if isAdmin();
     }
@@ -199,7 +218,14 @@ service cloud.firestore {
     // messages, so read/update/delete are admin-only (matches the
     // admin-only Messages tab: refreshLeads, note-saving, delete).
     match /leads/{leadId} {
-      allow create: if true;
+      // Field allow-list: exactly what the Contact Us form sends
+      // (pushLeadToCloud in js/state.js), with size limits.
+      allow create: if request.resource.data.keys().hasOnly(['name', 'email', 'reason', 'message', 'at'])
+        && request.resource.data.message is string && request.resource.data.message.size() > 0 && request.resource.data.message.size() <= 5000
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 120))
+        && (!('email' in request.resource.data) || (request.resource.data.email is string && request.resource.data.email.size() <= 254))
+        && (!('reason' in request.resource.data) || (request.resource.data.reason is string && request.resource.data.reason.size() <= 80))
+        && (!('at' in request.resource.data) || (request.resource.data.at is string && request.resource.data.at.size() <= 40));
       allow read: if isAdmin();
       allow update: if isAdmin();
       allow delete: if isAdmin();
@@ -209,7 +235,17 @@ service cloud.firestore {
     // Anyone can subscribe (no sign-in required for the newsletter
     // popup). Only the admin can see/manage the subscriber list.
     match /newsletterSubs/{subId} {
-      allow create: if true;
+      // Field allow-list: exactly what subscribeNewsletter() in js/state.js
+      // writes. Consent must be true; uid, when present, must be the caller.
+      allow create: if request.resource.data.keys().hasOnly(['email', 'at', 'source', 'uid', 'name', 'marketingConsent', 'consentAt', 'consentTextVersion'])
+        && request.resource.data.email is string && request.resource.data.email.size() > 3 && request.resource.data.email.size() <= 254
+        && request.resource.data.marketingConsent == true
+        && (!('uid' in request.resource.data) || request.resource.data.uid == null || (isSignedIn() && request.resource.data.uid == request.auth.uid))
+        && (!('name' in request.resource.data) || (request.resource.data.name is string && request.resource.data.name.size() <= 120))
+        && (!('source' in request.resource.data) || (request.resource.data.source is string && request.resource.data.source.size() <= 40))
+        && (!('at' in request.resource.data) || (request.resource.data.at is string && request.resource.data.at.size() <= 40))
+        && (!('consentAt' in request.resource.data) || (request.resource.data.consentAt is string && request.resource.data.consentAt.size() <= 40))
+        && (!('consentTextVersion' in request.resource.data) || (request.resource.data.consentTextVersion is string && request.resource.data.consentTextVersion.size() <= 40));
       allow read: if isAdmin();
       allow update: if isAdmin();
       allow delete: if isAdmin();
@@ -354,8 +390,8 @@ service cloud.firestore {
     // ---- NOVA AFFILIATE PROGRAM (mega-update) ----
     // Settings for the program (commission %, fee %, min withdrawal,
     // WhatsApp/Telegram links) live INSIDE the existing catalog/settings
-    // doc above — no new rule needed for those, the catalog/{docId} block
-    // already covers it.
+    // doc above and are published to catalog/publicSettings — no new rule
+    // needed, the catalog/{docId} block already covers both.
 
     // Affiliate account records contain balances, payout details and status.
     // Every mutation is performed by the Render backend through the Firebase
@@ -426,7 +462,17 @@ service cloud.firestore {
     // backend (process-abandon-emails.js, Admin SDK) reads or marks them
     // emailed.
     match /productViewEvents/{eventId} {
-      allow create: if request.resource.data.email is string && request.resource.data.email.size() > 3;
+      // Field allow-list: what js/shopper.js writes. A new event is never
+      // already emailed, and uid, when present, must be the caller.
+      allow create: if request.resource.data.email is string && request.resource.data.email.size() > 3 && request.resource.data.email.size() <= 254
+        && request.resource.data.keys().hasOnly(['eventType', 'uid', 'email', 'name', 'productId', 'productName', 'productUrl', 'checkoutUrl', 'signupUrl', 'variant', 'amount', 'ts', 'stage', 'emailed'])
+        && request.resource.data.emailed == false
+        && (!('stage' in request.resource.data) || request.resource.data.stage == 0)
+        && (!('uid' in request.resource.data) || request.resource.data.uid == null || (isSignedIn() && request.resource.data.uid == request.auth.uid))
+        && (!('eventType' in request.resource.data) || (request.resource.data.eventType is string && request.resource.data.eventType.size() <= 40))
+        && (!('productUrl' in request.resource.data) || request.resource.data.productUrl == null || (request.resource.data.productUrl is string && request.resource.data.productUrl.size() <= 500))
+        && (!('checkoutUrl' in request.resource.data) || request.resource.data.checkoutUrl == null || (request.resource.data.checkoutUrl is string && request.resource.data.checkoutUrl.size() <= 500))
+        && (!('signupUrl' in request.resource.data) || request.resource.data.signupUrl == null || (request.resource.data.signupUrl is string && request.resource.data.signupUrl.size() <= 500));
       allow read, update, delete: if false;
     }
 

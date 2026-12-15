@@ -4,6 +4,13 @@
 function $(sel, root){ return (root||document).querySelector(sel); }
 function $all(sel, root){ return Array.from((root||document).querySelectorAll(sel)); }
 function escapeHtml(str){ return String(str||'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+// A value passed as an argument inside an inline handler attribute, e.g.
+//   onclick="openThing(${jsArg(id)})"
+// JSON-encodes it (a safe JS string literal) and then HTML-escapes that, so
+// neither the attribute nor the JS string can be broken out of. escapeHtml or
+// jsStr alone are NOT enough there: the browser decodes &#39; back to ' before
+// the handler's JavaScript is parsed.
+function jsArg(v){ return escapeHtml(JSON.stringify(v==null?'':String(v))); }
 // Turns bare URLs in already-escaped text into clickable links. Runs
 // AFTER escapeHtml, so it matches against entity-encoded text (e.g. a
 // query string "&" is by then "&amp;") — that's fine, since the browser
@@ -182,7 +189,7 @@ function productVariantSelector(p){
   return `<div class="variant-selector" id="variantSelector-${escapeHtml(p.id)}">${options.map(option=>`<fieldset class="variant-choice-group"><legend>${escapeHtml(option.name)}</legend><div class="variant-choice-list">${(option.values||[]).map(value=>{
     const active=String((selected.optionValues||{})[option.id])===String(value.id);
     const available=variants.some(variant=>isVariantPurchasable(variant)&&String((variant.optionValues||{})[option.id])===String(value.id)&&(p.options||[]).every(other=>other.id===option.id||String((variant.optionValues||{})[other.id])===String((selected.optionValues||{})[other.id])));
-    return `<button type="button" class="variant-choice ${active?'selected':''}" aria-pressed="${active}" ${available?'':'disabled'} onclick="selectProductOption('${jsStr(p.id)}','${jsStr(option.id)}','${jsStr(value.id)}')">${escapeHtml(value.label||value.id)}</button>`;
+    return `<button type="button" class="variant-choice ${active?'selected':''}" aria-pressed="${active}" ${available?'':'disabled'} onclick="selectProductOption(${jsArg(p.id)},${jsArg(option.id)},${jsArg(value.id)})">${escapeHtml(value.label||value.id)}</button>`;
   }).join('')}</div></fieldset>`).join('')}
   <div class="selected-variant-summary" aria-live="polite"><span id="pdVariantSummary">${escapeHtml(variantLabel(p,selected))}</span><strong id="pdVariantPrice">${priceLabel({...p,variants:[],price:effectiveVariantPrice(p,selected),salePrice:null})}</strong><span id="pdVariantAvailability">${selected.stock===0?'Out of stock':(p.productType==='PHYSICAL'?'Availability confirmed when ordered':'Available')}</span></div></div>`;
 }
@@ -257,6 +264,7 @@ async function tryRefreshExchangeRates(){
     }
   }catch(e){ /* offline or blocked — admin-set rates keep working */ }
 }
+function clampRating(r){ return Math.min(5, Math.max(0, Math.round(Number(r)) || 0)); }
 function starString(rating){
   const full = Math.round(rating);
   return '★★★★★☆☆☆☆☆'.slice(5-full, 10-full) + ' ' + rating.toFixed(1);
@@ -992,6 +1000,19 @@ function toggleThemeBtn(){
 }
 
 /* ---------------- PRODUCT CARD (shared) ---------------- */
+// Campaign badge ("Christmas price"). Shown only while the campaign runs: after
+// the end date js/seasonal.js (applied when products load) hands us the regular
+// price with no campaign flag. No struck-through "old price" is ever invented.
+function seasonBadge(p){
+  if(!p||!p.seasonActive)return '';
+  return `<span class="season-badge">${escapeHtml(p.seasonLabel||'Seasonal price')}</span>`;
+}
+function seasonEndNote(p){
+  if(!p||!p.seasonActive||!p.seasonal||!p.seasonal.endsAt)return '';
+  const d=new Date(p.seasonal.endsAt); if(isNaN(d))return '';
+  const when=d.toLocaleDateString('en-NG',{day:'numeric',month:'long',year:'numeric',timeZone:'Africa/Lagos'});
+  return `<div class="season-note">${escapeHtml(p.seasonLabel||'Seasonal price')} until ${escapeHtml(when)}.</div>`;
+}
 function productCard(p, opts){
   opts = opts || {};
   const wished = isWished(p.id);
@@ -1001,13 +1022,14 @@ function productCard(p, opts){
   const kind = productKind(p);
   const kindLabel = ({physical:'Physical product',app:'App',software:'Software',course:'Course',ebook:'eBook',template:'Template',service:'Service'})[kind] || (p.productType ? String(p.productType).toLowerCase() : 'Digital resource');
   return `
-  <div class="product-card ${opts.small?'card-sm':''}" onclick="navigate('#product/${p.id}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigate('#product/${p.id}')}" role="link" tabindex="0" aria-label="View ${escapeHtml(p.name)} — ${escapeHtml(kindLabel)}, ${priceLabel(p)}">
+  <div class="product-card ${opts.small?'card-sm':''}" onclick="navigate(${jsArg('#product/'+p.id)})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();navigate(${jsArg('#product/'+p.id)})}" role="link" tabindex="0" aria-label="View ${escapeHtml(p.name)} — ${escapeHtml(kindLabel)}, ${priceLabel(p)}">
     <div class="thumb-wrap">
       <img src="${cldOptimize(p.image, 400)}" alt="${escapeHtml(p.name)}" loading="lazy">
       <span class="product-kind-badge">${escapeHtml(kindLabel)}</span>
       <span class="price-badge">${priceLabel(p)}</span>
+      ${seasonBadge(p)}
       ${off>0?`<span class="price-badge" style="left:8px;right:auto;background:var(--accent-4);color:#fff;">-${off}%</span>`:''}
-      <button class="wish-btn ${wished?'active':''}" data-wish-id="${p.id}" onclick="event.stopPropagation(); toggleWish('${p.id}')" aria-label="Toggle wishlist">${icon(wished?'heartFill':'heart')}</button>
+      <button class="wish-btn ${wished?'active':''}" data-wish-id="${escapeHtml(p.id)}" onclick="event.stopPropagation(); toggleWish(${jsArg(p.id)})" aria-label="Toggle wishlist">${icon(wished?'heartFill':'heart')}</button>
     </div>
     <div class="info">
       <div class="name">${escapeHtml(p.name)}</div>

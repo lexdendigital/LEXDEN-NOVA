@@ -51,6 +51,27 @@ function fsFields(fields) {
 // request fails. Never throws — callers always have a safe generic
 // fallback to use instead.
 async function getCatalogDoc(docId) {
+  // Trusted read first: catalog/products is admin-only (supplier costs, paid
+  // delivery links). The public REST read below is only a fallback.
+  const isList = docId === 'products' || docId === 'publicProducts';
+  const catalogStore = require('./core/catalog-store');
+  try {
+    const { getDb } = require('./affiliate/shared');
+    if (isList) {
+      // Product lists may span several storage pages (api/core/catalog-store.js).
+      const out = await catalogStore.readCatalogDoc(getDb(), docId);
+      if (out) return out;
+    } else {
+      const snap = await getDb().collection('catalog').doc(docId).get();
+      if (snap.exists) return snap.data() || {};
+    }
+  } catch (e) {
+    console.warn('getCatalogDoc admin read failed for', docId, e && e.message);
+  }
+  if (isList) {
+    try { return await catalogStore.readCatalogDocRest(FIRESTORE_PROJECT, docId, fetch); }
+    catch (e) { console.warn('getCatalogDoc failed for', docId, e && e.message); return null; }
+  }
   const url = `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT}/databases/(default)/documents/catalog/${docId}`;
   try {
     const r = await fetch(url);

@@ -96,7 +96,7 @@ const DEFAULT_FAQS = [
   {id:'f5', q:'How do I contact support?', a:'Use the WhatsApp or email links in the Menu screen, or ask NOVA AI right here in the chat.'},
 ];
 
-const DEFAULT_LOGO_DATA_URI = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' x2='1' y1='0' y2='1'%3E%3Cstop offset='0' stop-color='%2300d9ff'/%3E%3Cstop offset='1' stop-color='%23ff006e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' rx='24' fill='%230a0e27'/%3E%3Ctext x='50' y='66' font-size='54' font-family='Arial' font-weight='900' fill='url(%23g)' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E";
+const DEFAULT_LOGO_DATA_URI = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22 role=%22img%22 aria-label=%22LEXDEN NOVA%22%3E%3Crect width=%2264%22 height=%2264%22 rx=%2214%22 fill=%22%230F1B3D%22/%3E%3Cpath d=%22M18 48V16h7l14 22V16h7v32h-7L25 26v22z%22 fill=%22%23FFFFFF%22/%3E%3Cpath d=%22M25 16h-7l21 32h7z%22 fill=%22%23E8A317%22/%3E%3C/svg%3E";
 
 const DEFAULT_SERVICES = [
   {id:'sv1', ic:'code', title:'Custom Software Development', desc:'Bespoke web & desktop applications built around your business processes, from idea to deployment.'},

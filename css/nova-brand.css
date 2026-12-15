@@ -1,0 +1,178 @@
+/* ============================================================
+   LEXDEN NOVA — "Ink & Saffron" storefront layer
+   Loaded AFTER css/app.css. app.css is driven by CSS variables, so this
+   file re-maps those variables to the approved brand (docs/NOVA-2.0/
+   BRAND-SYSTEM.md) and switches off the old decorative effects
+   (aurora gradients, glows, floating particles, gradient text).
+   No selector, class name, data-* hook or JavaScript changes, so every
+   screen (checkout included) keeps working exactly as before; only the
+   paint changes. Delete this file's <link> to roll back instantly.
+   Rules: solid colours only, one saffron action per screen, text
+   contrast at least 4.5:1, tap targets at least 44px, system fonts.
+   ============================================================ */
+
+/* ---------- Light (the default theme) ---------- */
+:root,
+[data-theme="light"] {
+  --bg: #FBF7EE;
+  --surface: #FFFFFF;
+  --card: #FFFFFF;
+  --card-glass: #FFFFFF;
+  --text: #16203B;
+  --text-2: #5B6479;
+  --navy: #F1ECDF;
+  --accent: #1B2B5C;      /* links, active states, focus: readable on cream */
+  --accent-2: #0F1B3D;
+  --accent-3: #E8A317;
+  --accent-4: #B3122B;
+  --gold: #8A5A00;        /* prices and ratings as text: 5.9:1 on white */
+  --success: #12805C;
+  --error: #B3122B;
+  --warning: #8A5A00;
+  --border: #E4E0D3;
+  --accent-glow: transparent;
+  --gold-glow: transparent;
+  --violet-glow: transparent;
+  --magenta-glow: transparent;
+  /* Old gradient tokens become flat fills, so every rule that used them
+     (primary button, active chip, step dots, avatars...) turns solid. */
+  --grad-aurora: linear-gradient(#E8A317, #E8A317);
+  --grad-aurora-soft: linear-gradient(#E4E0D3, #E4E0D3);
+  --grad-gold: linear-gradient(#E8A317, #E8A317);
+  --shadow-card: 0 1px 2px rgba(15, 27, 61, .06), 0 2px 8px rgba(15, 27, 61, .05);
+  --shadow-elevated: 0 6px 20px rgba(15, 27, 61, .10);
+  --shadow-hover: 0 10px 26px rgba(15, 27, 61, .14);
+  --grain: none;
+  --brand-heading: #0F1B3D;
+}
+
+/* ---------- Dark ---------- */
+[data-theme="dark"] {
+  --bg: #0A1430;
+  --surface: #0F1B3D;
+  --card: #14224A;
+  --card-glass: #14224A;
+  --text: #FBF7EE;
+  --text-2: #B8BFD3;
+  --navy: #1B2B5C;
+  --accent: #E8A317;      /* saffron on ink: 7.8:1 */
+  --accent-2: #F2C35B;
+  --accent-3: #E8A317;
+  --accent-4: #FF6B7F;
+  --gold: #F2C35B;
+  --success: #3CC08F;
+  --error: #FF6B7F;
+  --warning: #F2C35B;
+  --border: rgba(251, 247, 238, .12);
+  --accent-glow: transparent;
+  --gold-glow: transparent;
+  --violet-glow: transparent;
+  --magenta-glow: transparent;
+  --grad-aurora: linear-gradient(#E8A317, #E8A317);
+  --grad-aurora-soft: linear-gradient(rgba(251, 247, 238, .12), rgba(251, 247, 238, .12));
+  --grad-gold: linear-gradient(#E8A317, #E8A317);
+  --shadow-card: 0 2px 8px rgba(0, 0, 0, .25);
+  --shadow-elevated: 0 8px 24px rgba(0, 0, 0, .35);
+  --shadow-hover: 0 12px 28px rgba(0, 0, 0, .4);
+  --grain: none;
+  --brand-heading: #FBF7EE;
+}
+
+/* ---------- Type: system fonts, nothing to download on 3G ---------- */
+body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+h1, h2, h3, .font-display,
+.app-header .brand, .hero-trust .ht-num, .stat-box .num, .auth-logo .name {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: -0.01em;
+}
+.mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace; }
+
+/* ---------- Plain backgrounds, no ambient colour washes ---------- */
+body { background: var(--bg); }
+.auth-shell { background: var(--bg); }
+.top-banner { background: var(--navy); }
+.app-header { background: var(--surface); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.app-header::after, .top-nav::after { background: var(--border); opacity: 1; }
+.bottom-nav { background: var(--surface); }
+.bottom-nav::before { display: none; }
+.card::before { display: none; }
+.particle { display: none !important; }
+::-webkit-scrollbar-thumb { background: var(--text-2); }
+.skeleton-avatar, .skeleton-product-image { background: var(--navy); }
+
+/* Gradient text (wordmark, hero title, stats) becomes solid ink / cream. */
+.brand span, .hero h1, .stat-box .num, .auth-logo .name {
+  background: none;
+  -webkit-background-clip: border-box; background-clip: border-box;
+  -webkit-text-fill-color: currentColor;
+}
+.brand span, .auth-logo .name { color: var(--brand-heading); }
+.stat-box .num { color: var(--brand-heading); }
+
+/* Logo: square ink mark, no glow, no pulsing. */
+.app-logo-img, .auth-logo img, .logo-press .app-logo-img {
+  box-shadow: none; animation: none; filter: none; border-radius: 8px;
+}
+
+/* Product cards: the discount label used to sit underneath the product-type
+   label (both pinned top-left). Give it its own row. */
+.product-card .thumb-wrap .price-badge[style*="left:8px"] { top: 40px; border: 0; }
+.app-header .brand .dot { box-shadow: none; background: #E8A317; }
+
+/* ---------- Hero: one solid ink panel, saffron action ---------- */
+.hero { background: #0F1B3D; border: 0; }
+.hero::before, .hero::after { display: none; }
+.hero .htag { background: #E8A317; color: #0F1B3D; }
+.hero h1 { color: #FFFFFF; }
+.hero p { color: #D5DAE6; }
+.hero-trust .ht-num { color: #FFFFFF; }
+.hero-trust .ht-lbl { color: #C3CADB; }
+
+/* ---------- Buttons: one clear priority ---------- */
+.btn-primary {
+  background: #E8A317; color: #0F1B3D; box-shadow: none; border: 2px solid #E8A317;
+}
+.btn-primary:hover { background: #D4920F; border-color: #D4920F; }
+.btn-gold { background: #E8A317; color: #0F1B3D; box-shadow: none; }
+.btn { min-height: 44px; }
+.btn:focus-visible, .chip:focus-visible, .icon-btn:focus-visible, a:focus-visible,
+input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 3px solid var(--accent); outline-offset: 2px;
+}
+.chip.active { background: #0F1B3D; color: #FFFFFF; box-shadow: none; }
+[data-theme="dark"] .chip.active { background: #E8A317; color: #0F1B3D; }
+
+/* Small decorative pieces that used the old glow. */
+.nav-item.active::before { box-shadow: none; }
+.nova-fab { box-shadow: 0 4px 12px rgba(15, 27, 61, .25); color: #0F1B3D; }
+.toast::before { box-shadow: none; }
+.empty-state .ic { background: var(--navy); background-image: none; border-color: var(--border); }
+.profile-hero-avatar { background: var(--surface); border-color: #E8A317; }
+.top-nav .links a.active, .top-nav .links a:hover { border-image: none; border-bottom-color: #E8A317; }
+
+/* Hover sheen sweep on buttons is decoration only: off. */
+.btn::after { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .hero::before { animation: none; }
+}
+
+/* Dark theme: keep the hero distinct from the page. */
+[data-theme="dark"] .hero { border: 1px solid rgba(232, 163, 23, .35); }
+
+/* Mobile product page: lift the assistant button above the sticky
+   "Buy Now" bar so it never covers the main action. Browsers without
+   :has() keep the old position. */
+@media (max-width: 767px) {
+  body:has(.sticky-buy) .nova-fab { bottom: calc(var(--nav-h) + var(--safe-bottom) + 96px); }
+  body:has(.sticky-buy) .back-top { bottom: calc(var(--nav-h) + var(--safe-bottom) + 156px); }
+}
+
+/* Back-to-top: full-size tap target. */
+.back-top { width: 44px; height: 44px; }
+
+/* Prices and ratings on light surfaces: dark saffron, readable (5.9:1).
+   The price label over product photos keeps bright saffron on its dark pill. */
+[data-theme="light"] .pd-price,
+[data-theme="light"] .product-card .rating,
+[data-theme="light"] .stars { color: var(--gold); }
+.pd-price { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
