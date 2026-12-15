@@ -14,7 +14,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p2/",
-      "image": "https://cf.cjdropshipping.com/ea0f2029-4579-423c-8ecf-a03da4391bad.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-ef95cf83d9d2e87ec927a93a",
+      "priceNGN": 22727
     },
     {
       "id": "p3",
@@ -27,7 +28,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p3/",
-      "image": "http://res.cloudinary.com/z4nut80g/image/upload/v1785892880/bfcbzna83xrewghdjqtr.png"
+      "image": "http://res.cloudinary.com/z4nut80g/image/upload/v1785892880/bfcbzna83xrewghdjqtr.png",
+      "priceNGN": 3857
     },
     {
       "id": "p4",
@@ -40,7 +42,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p4/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/v1786286519/sdggwfipgnuumqse4rr4.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/v1786286519/sdggwfipgnuumqse4rr4.png",
+      "priceNGN": 7231
     },
     {
       "id": "p5",
@@ -53,7 +56,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p5/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/v1786494425/tomcencbrjicbk43dh2z.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/v1786494425/tomcencbrjicbk43dh2z.png",
+      "priceNGN": 5785
     },
     {
       "id": "p6",
@@ -66,7 +70,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p6/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/v1786495030/notaeznxextlbeqtcj30.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/v1786495030/notaeznxextlbeqtcj30.jpg",
+      "priceNGN": 6267
     },
     {
       "id": "p7",
@@ -79,7 +84,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p7/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5t99wrd48jfl.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5t99wrd48jfl.png",
+      "priceNGN": 9641
     },
     {
       "id": "p8",
@@ -92,7 +98,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p8/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5tgsz6otgwx6.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5tgsz6otgwx6.png",
+      "priceNGN": 6749
     },
     {
       "id": "p9",
@@ -105,7 +112,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p9/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5t7d7rwcs75j.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5t7d7rwcs75j.png",
+      "priceNGN": 11570
     },
     {
       "id": "p10",
@@ -118,7 +126,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p10/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5sw47higlppv.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5sw47higlppv.png",
+      "priceNGN": 4821
     },
     {
       "id": "p11",
@@ -131,7 +140,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p11/",
-      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5t03s2ezl38i.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/web_mt5t03s2ezl38i.png",
+      "priceNGN": 4821
     },
     {
       "id": "p12",
@@ -144,7 +154,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p12/",
-      "image": "https://lexdendigital.github.io/LEXDEN-NOVA/assets/courses/affiliate-pro/lexden-affiliate-pro-cover.jpg"
+      "image": "https://lexdendigital.github.io/LEXDEN-NOVA/assets/courses/affiliate-pro/lexden-affiliate-pro-cover.jpg",
+      "priceNGN": 8800
     },
     {
       "id": "p14",
@@ -157,7 +168,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p14/",
-      "image": "https://cf.cjdropshipping.com/20200705/3630289113060.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-737750b10789279d29a5714e",
+      "priceNGN": 3859
     },
     {
       "id": "p15",
@@ -170,7 +182,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p15/",
-      "image": "https://cf.cjdropshipping.com/6b346ce5-eac5-43b7-a5fe-6ba93fdbf643.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-2963838d3040b3947a489d57",
+      "priceNGN": 27917
     },
     {
       "id": "p16",
@@ -183,7 +196,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p16/",
-      "image": "https://cf.cjdropshipping.com/fd4ceb6b-a020-4d18-8c39-d98a66b521ab.png"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-141c0ab04f3c600ce4027513",
+      "priceNGN": 33678
     },
     {
       "id": "p17",
@@ -196,7 +210,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p17/",
-      "image": "https://cf.cjdropshipping.com/quick/product/f6df888f-c8fc-47f4-b4e1-8255f2960d4a.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-557742e6ce1d66f4bd8a01f1",
+      "priceNGN": 7412
     },
     {
       "id": "p18",
@@ -209,7 +224,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p18/",
-      "image": "https://oss-cf.cjdropshipping.com/product/2026/04/12/08/53d2e498-ef45-42f9-8034-c7cd57701fa0_trans.jpeg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-7f9fce041f9f46705e04cdf0",
+      "priceNGN": 12268
     },
     {
       "id": "p19",
@@ -222,7 +238,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p19/",
-      "image": "https://cf.cjdropshipping.com/7a925fd6-6d2b-4849-a699-2f02d4366e75.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-ce8f359cb029f1dc212dbdc6",
+      "priceNGN": 21343
     },
     {
       "id": "p20",
@@ -235,7 +252,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p20/",
-      "image": "https://cf.cjdropshipping.com/d44a99c1-d9d8-4baa-8bad-8e1d37946955.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-8762687cf5193bbd66771a8b",
+      "priceNGN": 29634
     },
     {
       "id": "p24",
@@ -248,7 +266,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p24/",
-      "image": "https://oss-cf.cjdropshipping.com/product/2024/02/17/08/fb68794a-28a1-4368-bfb5-07b1a65a2eff.jpg?bid=2406210954341936900"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-42e0ac97137efdb16db8b535",
+      "priceNGN": 171080
     },
     {
       "id": "p25",
@@ -261,7 +280,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p25/",
-      "image": "https://oss-cf.cjdropshipping.com/product/2024/11/05/02/56cad29f-64c2-4f7f-8fdc-891195775c26.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-812221b5485c4c1ff5cc8b40",
+      "priceNGN": 206501
     },
     {
       "id": "p26",
@@ -274,7 +294,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p26/",
-      "image": "https://cf.cjdropshipping.com/b39d0028-413f-447d-81a1-ee94e1e9de85.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-098f0ab70f868ba92ef0a3eb",
+      "priceNGN": 102446
     },
     {
       "id": "p27",
@@ -287,7 +308,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p27/",
-      "image": "https://oss-cf.cjdropshipping.com/product/2024/11/06/06/76ce872a-ba8d-4cbc-b1fd-c0185dd45526.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-48a05c9c87d06f9246455e7d",
+      "priceNGN": 256467
     },
     {
       "id": "p28",
@@ -300,7 +322,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p28/",
-      "image": "https://oss-cf.cjdropshipping.com/product/2025/02/13/02/85851569-e048-43b0-86c4-3c1aae1d72b1.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-5aea9e4eefe999c666d87629",
+      "priceNGN": 408505
     },
     {
       "id": "p30",
@@ -313,7 +336,8 @@
       "currency": "USD",
       "availability": "InStock",
       "url": "https://lexdendigital.github.io/LEXDEN-NOVA/product/p30/",
-      "image": "https://oss-cf.cjdropshipping.com/product/2024/11/06/08/a1660e7a-f2f9-40fe-bba5-0c02a769e08b.jpg"
+      "image": "https://res.cloudinary.com/z4nut80g/image/upload/nova-products-4fa5ae72bcf068990970a567",
+      "priceNGN": 586611
     }
   ]
 }
