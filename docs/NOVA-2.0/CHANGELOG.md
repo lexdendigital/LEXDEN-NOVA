@@ -1,5 +1,16 @@
 # NOVA 2.0: Changelog
 
+## Unreleased: admin sign-in fix (package 6.1, 16 Dec 2026)
+
+### Fixed
+- **Admin sign-in box emptied itself while signing in.** After the password was accepted, the page's background refresh redrew the sign-in box. The email and password disappeared, and any error was written into the old, hidden box, so the admin saw nothing. The box now stays as it is until the sign-in finishes (`admin/gate.js`).
+- **Clear messages when the server cannot be reached.** A dropped connection is retried once. A timeout and a blocked connection now get different messages that say what to do. A server-side fault (503) shows the server's own message instead of "Incorrect email or password".
+- **No more silent 90-second waits on the server side.** Each call the server makes to Google (sign-in check, account lookup, admin marker, Firestore records) now has a 20-second limit. If a call stalls, the admin gets "try again" at once and the server log names the step that stalled (`api/admin-console.js`).
+
+### Added
+- Server log lines `[admin-console] session granted` and `[admin-console] console sent to the admin`. Only the verified admin produces them, so they cannot flood the log. Together with the existing refusal lines, every admin sign-in attempt that reaches the server now leaves a trace.
+- 3 tests in `test/admin-hardening.test.js`.
+
 ## Unreleased: storage split and security (package 6)
 
 ### Added

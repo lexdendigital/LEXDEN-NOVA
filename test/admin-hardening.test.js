@@ -51,7 +51,9 @@ function req({ method = 'POST', auth, ip = '203.0.113.9' } = {}) {
 
 const BEARER = 'Bearer ' + 'x'.repeat(40);
 
-function setup({ decoded = token(), verifyThrows = false, verifyError = null, claims = {}, projectConfigFails = null, env = ENV } = {}) {
+function setup({ decoded = token(), verifyThrows = false, verifyError = null, claims = {}, projectConfigFails = null, env = ENV, hang = '', stepTimeoutMs = 20000 } = {}) {
+  const never = new Promise(() => {});
+  const logs = [];
   const db = makeDb();
   const alerts = [];
   const claimWrites = [];
@@ -62,19 +64,20 @@ function setup({ decoded = token(), verifyThrows = false, verifyError = null, cl
     },
     async verifyIdToken(t, checkRevoked) {
       assert.equal(checkRevoked, true, 'revoked sessions must be refused');
+      if (hang === 'verify') return never;
       if (verifyError) throw verifyError;
       if (verifyThrows) throw Object.assign(new Error('bad'), { code: 'auth/argument-error' });
       return typeof decoded === 'function' ? decoded(t) : decoded;
     },
-    async getUser() { return { customClaims: { ...claims } }; },
+    async getUser() { if (hang === 'getUser') return never; return { customClaims: { ...claims } }; },
     async setCustomUserClaims(uid, c) { claimWrites.push({ uid, c }); },
   };
   const ac = createAdminConsole({
     getAuth: () => auth, getDb: () => db, serverTimestamp: () => ({ __ts: true }),
     readBundle: () => 'function adminDashboard(){ /* console */ }',
-    sendAlert: (p) => alerts.push(p), now: () => NOW, env, log: () => {},
+    sendAlert: (p) => alerts.push(p), now: () => NOW, env, log: (m) => logs.push(m), stepTimeoutMs,
   });
-  return { ac, db, alerts, claimWrites, projectConfigs };
+  return { ac, db, alerts, claimWrites, projectConfigs, logs };
 }
 
 // ---------------------------------------------------------------- guard
@@ -572,4 +575,35 @@ test('review #2: tokens carry the sign-in time from the code to every refresh', 
   assert.match(mw, /authTime: info\.authTime \|\| null, mfa: info\.mfa === true/);
   const idx = fs.readFileSync(path.join(ROOT, 'mcp/index.js'), 'utf8');
   assert.match(idx, /makeAdminIdentityCheck\(\{/);
+});
+
+// ---------------------------------------------------------------- stalled sign-in (Dec 2026 report)
+
+test('admin sign-in: a stalled Google check ends quickly as "try again", and is logged', async () => {
+  for (const hang of ['verify', 'getUser']) {
+    const { ac, logs } = setup({ hang, stepTimeoutMs: 30 });
+    const r = res();
+    const started = Date.now();
+    await ac.session(req({ auth: BEARER }), r);
+    assert.ok(Date.now() - started < 2000, `${hang}: answered within the step limit`);
+    assert.equal(r.statusCode, 503, `${hang}: a server-side stall is not "wrong password"`);
+    assert.equal(r.body.code, 'TRY_AGAIN');
+    assert.ok(logs.some((m) => /\[admin-console\].*took longer than/.test(m)), `${hang}: the stall is in the server log`);
+  }
+});
+
+test('admin sign-in: a granted sign-in and the console download are logged', async () => {
+  const { ac, logs } = setup();
+  await ac.session(req({ auth: BEARER }), res());
+  await ac.consoleBundle(req({ method: 'GET', auth: BEARER }), res());
+  assert.ok(logs.some((m) => /session granted \(new sign-in\)/.test(m)));
+  assert.ok(logs.some((m) => /console sent to the admin/.test(m)));
+});
+
+test('admin sign-in page: a background refresh cannot wipe the box mid sign-in; failures are explained', () => {
+  const gate = fs.readFileSync(path.join(ROOT, 'admin/gate.js'), 'utf8');
+  assert.match(gate, /if\(window\.__adminGate\.signingIn && \$\('#adminUnlockBtn'\)\) return;/);
+  assert.match(gate, /could not connect to the secure server \(lexden-nova\.onrender\.com\)/);
+  assert.match(gate, /if\(r\.status === 503\)/);
+  assert.match(gate, /r = await call\(\);\s*\}\s*catch\(first\)/, 'a dropped connection is retried once');
 });

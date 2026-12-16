@@ -71,6 +71,10 @@ function adminGateFrame(inner){
 function renderAdmin(){
   const app = $('#app');
   if(!app) return;
+  // While a sign-in is in progress the page's background refresh must not
+  // redraw the box: that emptied the email/password fields and hid the
+  // progress and any error message from the admin.
+  if(window.__adminGate.signingIn && $('#adminUnlockBtn')) return;
   if(!window.__fbAuthResolved){
     app.innerHTML = adminGateFrame(`
       <div class="admin-lock-badge">${icon('lock')}</div>
@@ -219,23 +223,38 @@ function adminGateAskCode(message){
   });
 }
 
-// Asks the server whether this account is the admin.
+// Explains a failed call to the secure server in words the admin can act on.
+function adminGateNetworkMessage(e){
+  return (e && e.message === 'timeout')
+    ? 'The secure server did not answer in time. Wait a minute and try again.'
+    : 'This browser could not connect to the secure server (lexden-nova.onrender.com). Try again; if it keeps happening, turn off data saver, VPN or ad blocking, or use Chrome.';
+}
+
+// Asks the server whether this account is the admin. A dropped connection
+// (common on mobile data) is retried once before giving up.
 async function adminGateExchange(user){
   let r;
   try{
     const token = await user.getIdToken();
-    r = await withTimeout(fetch(API_BASE + '/api/admin-session', {
+    const call = ()=>withTimeout(fetch(API_BASE + '/api/admin-session', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + token },
       cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer',
     }), ADMIN_GATE_SERVER_WAIT_MS, 'timeout');
+    try{ r = await call(); }
+    catch(first){
+      if(first && first.message === 'timeout') throw first;
+      await new Promise(res=>setTimeout(res, 2000));
+      r = await call();
+    }
   }catch(e){
-    return { ok:false, message:'Could not reach the secure server. Check your connection and try again.' };
+    return { ok:false, message: adminGateNetworkMessage(e) };
   }
   let data = {};
   try{ data = await r.json(); }catch(e){}
   if(r.ok && data && data.ok) return { ok:true, refreshToken: !!data.refreshToken };
   if(r.status === 429) return { ok:false, message:'Too many attempts. Wait 15 minutes and try again.' };
+  if(r.status === 503) return { ok:false, message:(data && data.error) || 'The secure server could not check your access right now. Try again in a minute.' };
   if(data && data.code === 'MFA_REQUIRED') return { ok:false, message:'This sign-in needs your second verification step.' };
   if(r.status === 401 || r.status === 403) return { ok:false, message:'Incorrect email or password.' };
   return { ok:false, message:'The secure server could not check your access right now. Try again in a minute.' };
@@ -274,7 +293,7 @@ function loadAdminConsole(){
       }), ADMIN_GATE_SERVER_WAIT_MS, 'timeout');
     }catch(e){
       clearTimeout(slow);
-      adminGateRetry('Could not reach the secure server. Check your connection and try again.');
+      adminGateRetry(adminGateNetworkMessage(e));
       return;
     }
     clearTimeout(slow);

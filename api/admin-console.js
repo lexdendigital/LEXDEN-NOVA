@@ -60,6 +60,7 @@ function defaultDeps() {
     now: () => Date.now(),
     env: process.env,
     log: (msg) => console.log(msg),
+    stepTimeoutMs: 20000,
   };
 }
 
@@ -70,6 +71,17 @@ function createAdminConsole(overrides = {}) {
 
   const MAX_TRACKED = 5000;
   const openedSessions = new Set(); // uid_authTime already logged as "console opened"
+
+  // Every call to Google (Firebase Auth / Firestore) gets a time limit. A
+  // stalled call used to leave the admin's browser waiting 90 seconds and then
+  // say "Could not reach the secure server" with nothing in the server log.
+  function step(name, promise) {
+    let timer;
+    const limit = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error(`${name} took longer than ${Math.round(deps.stepTimeoutMs / 1000)}s`), { code: 'STEP_TIMEOUT' })), deps.stepTimeoutMs);
+    });
+    return Promise.race([Promise.resolve(promise), limit]).finally(() => clearTimeout(timer));
+  }
 
   function blocked(ip) {
     const entry = failures.get(ip);
@@ -115,7 +127,7 @@ function createAdminConsole(overrides = {}) {
 
   async function record(entry) {
     try {
-      await deps.getDb().collection('adminAccessLog').add({ ...entry, at: deps.serverTimestamp() });
+      await step('access log write', deps.getDb().collection('adminAccessLog').add({ ...entry, at: deps.serverTimestamp() }));
     } catch (e) {
       deps.log(`[admin-console] access log write failed: ${e && e.message}`);
     }
@@ -140,9 +152,9 @@ function createAdminConsole(overrides = {}) {
     }
     let decoded;
     try {
-      decoded = await deps.getAuth().verifyIdToken(token, true);
+      decoded = await step('sign-in check', deps.getAuth().verifyIdToken(token, true));
     } catch (e) {
-      const why = (e && (e.code || e.message)) || 'unknown';
+      const why = (e && e.code === 'STEP_TIMEOUT') ? e.message : ((e && (e.code || e.message)) || 'unknown');
       if (!guard.isTokenProblem(e)) {
         deps.log(`[admin-console] ${route} could not verify token right now: ${String(why).slice(0, 160)}`);
         res.status(503).json({ ok: false, error: 'The secure server could not check your sign-in right now. Try again in a minute.', code: 'TRY_AGAIN' });
@@ -192,22 +204,29 @@ function createAdminConsole(overrides = {}) {
 
     let markerAdded = false;
     if (decoded[guard.ADMIN_CLAIM] !== true) {
-      const user = await deps.getAuth().getUser(decoded.uid);
-      await deps.getAuth().setCustomUserClaims(decoded.uid, { ...(user.customClaims || {}), [guard.ADMIN_CLAIM]: true });
+      try {
+        const user = await step('account lookup', deps.getAuth().getUser(decoded.uid));
+        await step('admin marker', deps.getAuth().setCustomUserClaims(decoded.uid, { ...(user.customClaims || {}), [guard.ADMIN_CLAIM]: true }));
+      } catch (e) {
+        deps.log(`[admin-console] session could not mark the admin account: ${String((e && (e.code === 'STEP_TIMEOUT' ? e.message : (e.code || e.message))) || e).slice(0, 160)}`);
+        return res.status(503).json({ ok: false, error: 'The secure server could not finish your sign-in. Try again in a minute.', code: 'TRY_AGAIN' });
+      }
       markerAdded = true;
     }
 
     // One alert per sign-in (not per page load): the doc id is the sign-in time.
     let firstForThisSignIn = false;
     try {
-      await deps.getDb().collection('adminSessions').doc(`${decoded.uid}_${decoded.auth_time}`).create({
+      await step('session record', deps.getDb().collection('adminSessions').doc(`${decoded.uid}_${decoded.auth_time}`).create({
         uid: decoded.uid, authTime: decoded.auth_time, ipHash: meta.ipHash, ua: meta.ua, at: deps.serverTimestamp(),
-      });
+      }));
       firstForThisSignIn = true;
     } catch (e) {
       firstForThisSignIn = !(e && (e.code === 6 || /already exists/i.test(String(e.message))));
     }
     await record({ ...meta, outcome: 'granted', uid: decoded.uid, newSignIn: firstForThisSignIn });
+    // Only the verified admin reaches this line, so it cannot flood the log.
+    deps.log(`[admin-console] session granted${firstForThisSignIn ? ' (new sign-in)' : ''}`);
     if (firstForThisSignIn) {
       const { device, browser } = describeAgent(req.headers['user-agent']);
       try {
@@ -241,6 +260,7 @@ function createAdminConsole(overrides = {}) {
       if (openedSessions.size >= MAX_TRACKED) openedSessions.clear();
       openedSessions.add(sessionKey);
       await record({ ...meta, outcome: 'console_opened', uid: decoded.uid });
+      deps.log('[admin-console] console sent to the admin');
     }
     // The browser closes the console when this time is reached.
     res.setHeader('X-Nova-Session-Expires', String(expiresAtMs(decoded)));
