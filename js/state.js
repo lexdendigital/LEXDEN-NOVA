@@ -487,7 +487,9 @@ window.__novaUpsertUserProfile = async function(shopper){
       // the details Google didn't supply ONE time, the first time they
       // use that email, never again on later logins.
       profileSetupDone: shopper.profileSetupDone !== undefined ? shopper.profileSetupDone : (prior.profileSetupDone||false),
-      provider: shopper.provider || prior.provider || 'google',
+      // The server writes 'coursemates' itself when it makes the account; the browser may only
+      // name the other two (firestore.rules), so here it is left as it stands.
+      ...(shopper.provider === 'coursemates' ? {} : { provider: shopper.provider || prior.provider || 'google' }),
       updatedAt: new Date().toISOString(),
       createdAt: prior.createdAt || new Date().toISOString(),
     }, { merge:true });

@@ -14,7 +14,7 @@ const CACHE_VERSION = 'nova-shell-v9';
 const SHELL_FILES = [
   './', './index.html', './manifest.json', './css/app.css', './css/nova-brand.css', './css/christmas.css', './assets/brand/nova-mark.svg',
   './js/firebase.js', './js/data.js', './js/seasonal.js', './js/public-view.js', './js/catalog-shards.js', './js/state.js', './js/core.js', './js/support.js',
-  './js/shopper.js', './js/password-visibility.js', './js/nova-ai.js', './js/update.js', './js/boot.js',
+  './js/shopper.js', './js/password-visibility.js', './js/nova-ai.js', './js/update.js', './js/coursemates.js', './js/boot.js',
   // admin sign-in page + creator workspace (their own pages). The admin
   // console itself is never cached: the server sends it to the verified
   // admin only, straight into memory (admin/gate.js).

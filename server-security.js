@@ -28,6 +28,8 @@ const DEFAULT_LIMITS = {
   '/api/verify-otp': { max: 20, windowMs: 10 * 60 * 1000 },
   '/api/send-email': { max: 10, windowMs: 10 * 60 * 1000 },
   '/api/send-auth-email': { max: 10, windowMs: 10 * 60 * 1000 },
+  // Many students share one campus address, and a code cannot be guessed (256 random bits).
+  '/api/coursemates-signin': { max: 120, windowMs: 10 * 60 * 1000 },
   // Admin console sign-in and download (api/admin-console.js adds its own
   // failure lock-out on top of this).
   '/api/admin-session': { max: 20, windowMs: 10 * 60 * 1000 },

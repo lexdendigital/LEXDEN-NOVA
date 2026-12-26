@@ -1823,6 +1823,7 @@ function screenLogin(){
     <div class="auth-card">
       ${authLogoBlock('Welcome back', 'Sign in to sync your wishlist, orders and preferences.')}
       <button class="btn btn-google btn-block" onclick="handleGoogleSignIn()">${GOOGLE_G_SVG}<span>Continue with Google</span></button>
+      <button class="btn btn-outline btn-block mt-8" onclick="startCoursematesSignIn()"><span>Continue with Coursemates</span></button>
       <div class="auth-divider">or sign in with email</div>
       <div id="loginErr" class="text-2 small" style="color:var(--error);margin-bottom:6px;min-height:16px;"></div>
       <div class="form-field"><label>Email</label><input type="email" id="loginEmail" autocomplete="username" placeholder="you@example.com"></div>

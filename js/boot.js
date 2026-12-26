@@ -148,3 +148,4 @@ function init(){
 }
 captureAffiliateAttribution();
 init();
+finishCoursematesSignIn();

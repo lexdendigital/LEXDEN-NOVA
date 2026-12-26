@@ -5,7 +5,7 @@ import {
 import {
   getAuth, onAuthStateChanged, signInWithEmailAndPassword,
   createUserWithEmailAndPassword, updateProfile, setPersistence, browserLocalPersistence,
-  signInWithPopup, signInWithRedirect, getRedirectResult, GoogleAuthProvider, signOut,
+  signInWithPopup, signInWithRedirect, signInWithCustomToken, getRedirectResult, GoogleAuthProvider, signOut,
   fetchSignInMethodsForEmail, sendPasswordResetEmail,
   EmailAuthProvider, reauthenticateWithCredential, getAdditionalUserInfo
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
@@ -224,6 +224,20 @@ function isStandalonePWA(){
   return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches)
     || window.navigator.standalone === true;
 }
+// "Continue with Coursemates" (js/coursemates.js). The token comes from our own
+// server, which has already asked Coursemates who this is.
+window.__signInWithCoursemates = async function(token, isNew, uid){
+  await authPersistenceReady;
+  // Someone else's likes and wishlist must not follow into this account.
+  if(fbAuth.currentUser) await window.__googleSignOut();
+  // Noted before signing in, so a brand-new customer gets one welcome and no security alert beside it.
+  if(isNew) noteDeviceSignIn(uid);
+  const result = await signInWithCustomToken(fbAuth, token);
+  if(isNew){
+    sendNovaEmail('welcome', { email: result.user.email, name: result.user.displayName }, {}).catch(()=>{});
+  }
+  return result.user;
+};
 // A flag in localStorage (survives the full-page navigation to
 // accounts.google.com and back — sessionStorage can be dropped by some
 // Android WebViews/PWA shells on that trip) records that a redirect
@@ -599,8 +613,9 @@ onAuthStateChanged(fbAuth, async user => {
     window.__adminGate && window.__adminGate.onAuth && window.__adminGate.onAuth(user);
   } else if(user && !user.isAnonymous){
     // A shopper signed in — either with Google or with email/password
-    // via the Sign Up / Login screens.
-    const provider = user.providerData.some(p=>p.providerId==='google.com') ? 'google' : 'password';
+    // via the Sign Up / Login screens, or with Coursemates. An account made through
+    // Coursemates has neither Google nor a NOVA password behind it.
+    const provider = user.providerData.some(p=>p.providerId==='google.com') ? 'google' : user.providerData.some(p=>p.providerId==='password') ? 'password' : 'coursemates';
     try{ localStorage.setItem('ln_signed_in_uid', user.uid); }catch(e){}
     window.__fbUid = user.uid;
     window.__fbAdminEmail = null;

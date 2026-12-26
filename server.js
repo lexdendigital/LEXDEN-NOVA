@@ -116,6 +116,7 @@ const ENDPOINTS = [
   'send-email',
   'send-auth-email',
   'confirm-email-verified',
+  'coursemates-signin',
   'nova-ai',
   'cj-auth',
   'cj-product',
